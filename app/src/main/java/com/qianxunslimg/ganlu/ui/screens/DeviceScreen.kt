@@ -34,29 +34,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qianxunslimg.ganlu.data.EventDbHelper
 import com.qianxunslimg.ganlu.data.EventRecord
-import com.qianxunslimg.ganlu.domain.BluetoothSession
+import com.qianxunslimg.ganlu.domain.Track
+import java.time.LocalDate
 import com.qianxunslimg.ganlu.domain.TimelineAggregator
 import com.qianxunslimg.ganlu.hardware.IrController
-import com.qianxunslimg.ganlu.service.GanluMonitorService
-import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.sqrt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeviceScreen(
-    refreshTick: Int
+    refreshTick: Int, today: LocalDate, now: Long, openHistory: (Track) -> Unit
 ) {
     val context = LocalContext.current
     val db = remember { EventDbHelper.getInstance(context) }
     val irController = remember { IrController(context) }
 
     val battery = remember(refreshTick) { readBatterySnapshot(context) }
-    val screenRecords = remember(refreshTick) { db.queryEventsForDay(0, EventRecord.CAT_SCREEN, 500) }
+    val screenRecords = remember(refreshTick, today) { db.queryEventsForDay(0, EventRecord.CAT_SCREEN, 0) }
     val screenSummary = remember(screenRecords) { TimelineAggregator.summarizeScreen(screenRecords) }
-    val btRecords = remember(refreshTick) { db.queryEventsForDay(0, EventRecord.CAT_BLUETOOTH, 200) }
-    val btSessions = remember(btRecords) { TimelineAggregator.buildBluetoothSessions(btRecords) }
-    val onlineBt = GanluMonitorService.connectedBtDevices.toList()
+    val timeline = rememberTimeline(today, now)
 
     var showIrSheet by remember { mutableStateOf(false) }
     var showSensorSheet by remember { mutableStateOf(false) }
@@ -140,12 +137,12 @@ fun DeviceScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            "24h 亮屏分布",
+                            "屏幕活动分布",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "00:00 — 23:59",
+                            "00:00 至 23:59",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                         )
@@ -163,73 +160,32 @@ fun DeviceScreen(
             }
         }
 
-        // 2. Connectivity: Wi-Fi & Bluetooth Sessions
         item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("蓝牙与网络", style = MaterialTheme.typography.titleMedium)
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Wifi,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (GanluMonitorService.isOnWifi) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = GanluMonitorService.currentWifiSsid,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)) {
+                Text("今日连接", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 4.dp))
+                for (track in listOf(Track.WIFI, Track.BLUETOOTH)) {
+                    val sessions = timeline?.connections?.filter { it.track == track }.orEmpty()
+                    val current = sessions.filter { it.finish == com.qianxunslimg.ganlu.domain.Finish.ACTIVE }
+                    val latest = current.firstOrNull() ?: sessions.firstOrNull()
+                    Row(Modifier.fillMaxWidth().clickable { openHistory(track) }
+                        .padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(40.dp).background(track.tone().copy(alpha = 0.12f), CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Icon(track.icon(), track.label, Modifier.size(21.dp), tint = track.tone())
                         }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    if (btSessions.isEmpty() && onlineBt.isEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Bluetooth,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "今日尚未记录到蓝牙耳机、手表或车机连接",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            val label = if (current.isNotEmpty()) current.joinToString("、") { it.name }
+                                else latest?.name ?: track.label
+                            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(3.dp))
+                            Text(if (latest == null) "暂无记录 · 查看历史"
+                                else "${timeText(latest.start)}  ·  ${latest.summary()}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            btSessions.take(8).forEach { session ->
-                                BluetoothSessionRow(session)
-                            }
-                        }
+                        Icon(Icons.Rounded.ChevronRight, "查看${track.label}时间线", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -282,47 +238,6 @@ fun DeviceScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             LiveSensorsSheetContent()
-        }
-    }
-}
-
-@Composable
-private fun BluetoothSessionRow(session: BluetoothSession) {
-    val fmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    val active = session.endTs == null
-    val timeText = if (active) {
-        "${fmt.format(Date(session.startTs))} — 连接中"
-    } else {
-        val mins = ((session.endTs!! - session.startTs) / 60_000L).coerceAtLeast(1L)
-        "${fmt.format(Date(session.startTs))} — ${fmt.format(Date(session.endTs))} · ${mins}分钟"
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                if (active) Icons.Rounded.BluetoothConnected else Icons.Rounded.Bluetooth,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(session.deviceName, style = MaterialTheme.typography.titleSmall)
-            Text(timeText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

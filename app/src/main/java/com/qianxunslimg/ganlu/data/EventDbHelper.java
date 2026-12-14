@@ -70,9 +70,14 @@ public class EventDbHelper extends SQLiteOpenHelper {
 
     public long insertEvent(String category, String title, String detail,
                             Double lat, Double lon, String extraJson) {
+        return insertAt(System.currentTimeMillis(), category, title, detail, lat, lon, extraJson);
+    }
+
+    public long insertAt(long timestamp, String category, String title, String detail,
+                         Double lat, Double lon, String extraJson) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
-        cv.put("ts", System.currentTimeMillis());
+        cv.put("ts", timestamp);
         cv.put("category", category);
         cv.put("title", title);
         cv.put("detail", detail == null ? "" : detail);
@@ -119,44 +124,59 @@ public class EventDbHelper extends SQLiteOpenHelper {
         return list;
     }
 
-    public List<EventRecord> searchEvents(int dayOffset, String categoryFilter, String keyword, int limit) {
-        if (keyword == null || keyword.trim().isEmpty()) {
-            return queryEventsForDay(dayOffset, categoryFilter, limit);
+    public List<EventRecord> notifications(long start, long end, String keyword, boolean allDays, int limit) {
+        // instr 按字面匹配，避免用户输入的 % 和 _ 变成 LIKE 通配符。
+        String where = "category = 'NOTIF'";
+        List<String> args = new ArrayList<>();
+        if (!allDays) {
+            where += " AND ts >= ? AND ts < ?";
+            args.add(Long.toString(start));
+            args.add(Long.toString(end));
         }
-        String kw = "%" + keyword.trim() + "%";
-        List<EventRecord> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        String selection;
-        String[] args;
-        if (categoryFilter == null || categoryFilter.isEmpty() || "ALL".equals(categoryFilter)) {
-            selection = "(title LIKE ? OR detail LIKE ?)";
-            args = new String[]{kw, kw};
-        } else {
-            selection = "category = ? AND (title LIKE ? OR detail LIKE ?)";
-            args = new String[]{categoryFilter, kw, kw};
+        if (!keyword.isEmpty()) {
+            where += " AND (instr(lower(title),lower(?)) OR instr(lower(detail),lower(?))"
+                    + " OR instr(lower(extra_json),lower(?)))";
+            args.add(keyword);
+            args.add(keyword);
+            args.add(keyword);
         }
-        try (Cursor c = db.query(TABLE_EVENTS, null, selection, args, null, null, "ts DESC",
-                limit > 0 ? String.valueOf(limit) : null)) {
+        List<EventRecord> result = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().query(TABLE_EVENTS, null, where, args.toArray(new String[0]),
+                null, null, "ts DESC, id DESC", null)) {
+            String term = keyword.toLowerCase(Locale.ROOT);
             while (c.moveToNext()) {
-                list.add(readRow(c));
+                EventRecord row = readRow(c);
+                // extra_json 中还有 pkg 等字段名，搜索只匹配实际展示的应用名称。
+                if (!term.isEmpty() && !row.title.toLowerCase(Locale.ROOT).contains(term)
+                        && (row.detail == null || !row.detail.toLowerCase(Locale.ROOT).contains(term))) {
+                    if (row.extraJson == null) continue;
+                    try {
+                        String app = new JSONObject(row.extraJson).optString("app", "");
+                        if (!app.toLowerCase(Locale.ROOT).contains(term)) continue;
+                    } catch (org.json.JSONException invalidMetadata) {
+                        continue;
+                    }
+                }
+                result.add(row);
+                if (allDays && result.size() >= limit) break;
             }
         }
-        return list;
+        return result;
     }
 
-    public List<EventRecord> queryLocationsForDay(int dayOffset) {
-        long[] bounds = dayBounds(dayOffset);
-        List<EventRecord> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        try (Cursor c = db.query(TABLE_EVENTS, null,
-                "ts >= ? AND ts < ? AND category = ? AND lat IS NOT NULL AND lon IS NOT NULL",
-                new String[]{String.valueOf(bounds[0]), String.valueOf(bounds[1]), EventRecord.CAT_LOCATION},
-                null, null, "ts ASC", "500")) {
-            while (c.moveToNext()) {
-                list.add(readRow(c));
-            }
+    // 一次取完整自然日。跨午夜的连接从上次启停边界恢复，不读通知正文或往日轨迹。
+    public List<EventRecord> queryTimeline(long start, long end) {
+        String sql = "SELECT * FROM events WHERE ts >= ? AND ts < ? "
+                + "AND category IN ('LOCATION','WIFI','BLUETOOTH','SYSTEM') "
+                + "UNION ALL SELECT * FROM events WHERE ts < ? AND category IN ('WIFI','BLUETOOTH') "
+                + "AND ts >= COALESCE((SELECT MAX(ts) FROM events WHERE category='SYSTEM' AND ts < ?), 0) "
+                + "ORDER BY ts ASC, id ASC";
+        String from = Long.toString(start);
+        List<EventRecord> records = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(sql, new String[]{from, Long.toString(end), from, from})) {
+            while (c.moveToNext()) records.add(readRow(c));
         }
-        return list;
+        return records;
     }
 
     public int[] getHourlyCountsForDay(int dayOffset) {

@@ -8,406 +8,439 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qianxunslimg.ganlu.data.EventDbHelper
-import com.qianxunslimg.ganlu.data.EventRecord
 import com.qianxunslimg.ganlu.data.Prefs
-import com.qianxunslimg.ganlu.domain.NotifItem
-import com.qianxunslimg.ganlu.domain.TimelineAggregator
-import java.text.SimpleDateFormat
-import java.util.*
+import com.qianxunslimg.ganlu.domain.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.sqrt
 
+private val NotifItem.identity get() = pkg.ifBlank { appName }
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NotificationsScreen(
-    refreshTick: Int,
-    notifListenerEnabled: Boolean,
-    onMuteChanged: () -> Unit
+    day: LocalDate, today: LocalDate, selectDay: (LocalDate) -> Unit, refreshTick: Int,
+    notifListenerEnabled: Boolean, onMuteChanged: () -> Unit
 ) {
     val context = LocalContext.current
     val db = remember { EventDbHelper.getInstance(context) }
     val prefs = remember { Prefs(context) }
-
-    var query by remember { mutableStateOf("") }
-    var groupByApp by remember { mutableStateOf(false) }
-    var selectedAppFilter by remember { mutableStateOf<String?>(null) }
-
-    val rawRecords = remember(query, refreshTick) {
-        if (query.isBlank()) db.queryEventsForDay(0, EventRecord.CAT_NOTIF, 300)
-        else db.searchEvents(0, EventRecord.CAT_NOTIF, query, 300)
-    }
-    val itemsList = remember(rawRecords) { TimelineAggregator.parseNotifications(rawRecords) }
-    val filteredItems = remember(itemsList, selectedAppFilter) {
-        if (selectedAppFilter == null) itemsList else itemsList.filter { it.appName == selectedAppFilter }
-    }
-    val groupedByApp = remember(itemsList) {
-        itemsList.groupBy { it.appName }.entries.sortedByDescending { it.value.size }
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Friendly Permission Banner if Notification Access is not granted
-        if (!notifListenerEnabled) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "开启通知使用权，防误划丢失",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            Text(
-                                "仅保存在手机本地，随时可搜索找回历史通知与验证码",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Text("去开启")
-                        }
-                    }
-                }
-            }
+    val list = key(day) { rememberLazyListState() }
+    val scope = rememberCoroutineScope()
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var allDays by rememberSaveable { mutableStateOf(true) }
+    var mode by rememberSaveable { mutableIntStateOf(0) }
+    var selectedHour by key(day) { rememberSaveable { mutableStateOf<Int?>(null) } }
+    var app by key(day) { rememberSaveable { mutableStateOf<String?>(null) } }
+    var opened by remember { mutableStateOf<NotifItem?>(null) }
+    val global = query.isNotBlank() && allDays
+    val focus = LocalFocusManager.current
+    var limit by remember(query) { mutableIntStateOf(500) }
+    val records by produceState<List<NotifItem>?>(null, day, refreshTick, query, global, limit) {
+        if (query.isNotBlank()) delay(160)
+        val keyword = query.trim()
+        value = withContext(Dispatchers.IO) {
+            val (start, end) = DayTimeline.bounds(day)
+            TimelineAggregator.parseNotifications(db.notifications(start, end, keyword, global, limit + 1))
         }
-
-        // 2. Clean Recessed Search Field
-        item {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp)),
-                placeholder = { Text("搜索历史通知、验证码、App 名称…", style = MaterialTheme.typography.bodyMedium) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent
-                )
-            )
+    }
+    val hasMore = global && records.orEmpty().size > limit
+    val source = remember(records, hasMore) { if (hasMore) records.orEmpty().take(limit) else records.orEmpty() }
+    val filtered = remember(source, mode, app) {
+        source.filter { (app == null || it.identity == app) && (mode != 2 || it.otpCode != null) }
+    }
+    val counts = remember(filtered) {
+        IntArray(24).also { hours -> filtered.forEach { hours[localTime(it.timestamp).hour]++ } }
+    }
+    val visible = remember(filtered, selectedHour, global) {
+        if (global || selectedHour == null) filtered
+        else filtered.filter { localTime(it.timestamp).hour == selectedHour }
+    }
+    val groups = remember(visible) { visible.groupBy { it.identity }.values.sortedByDescending { it.size } }
+    fun top() { scope.launch { list.scrollToItem(0) } }
+    fun closeSearch() {
+        searching = false
+        query = ""
+        allDays = true
+        top()
+    }
+    fun showApp(key: String?) {
+        app = key
+        mode = if (key == null) 1 else 0
+        top()
+    }
+    BackHandler(searching || app != null || selectedHour != null) {
+        when {
+            searching -> closeSearch()
+            app != null -> showApp(null)
+            else -> selectedHour = null
         }
-
-        // 3. View Switcher (Time Stream vs Grouped by App)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !groupByApp && selectedAppFilter == null,
-                        onClick = {
-                            groupByApp = false
-                            selectedAppFilter = null
-                        },
-                        label = { Text("今日全部 (${itemsList.size})") },
-                        shape = RoundedCornerShape(50)
-                    )
-                    FilterChip(
-                        selected = groupByApp,
-                        onClick = {
-                            groupByApp = true
-                            selectedAppFilter = null
-                        },
-                        label = { Text("按 App (${groupedByApp.size})") },
-                        shape = RoundedCornerShape(50)
-                    )
-                }
-
-                if (selectedAppFilter != null) {
-                    InputChip(
-                        selected = true,
-                        onClick = { selectedAppFilter = null },
-                        label = { Text(selectedAppFilter!!) },
-                        trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                        shape = RoundedCornerShape(50)
-                    )
-                }
-            }
-        }
-
-        // 4. Content: Either Grouped App Cards OR Notification Inbox Cards
-        if (itemsList.isEmpty()) {
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 36.dp, horizontal = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            Icons.Rounded.NotificationsNone,
-                            contentDescription = null,
-                            modifier = Modifier.size(38.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            if (query.isBlank()) "今天还没有收录到通知" else "没有匹配“$query”的通知",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "所有一闪而过或误划掉的普通通知都会自动安全留存在本地，常驻进度条已自动过滤。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        } else if (groupByApp) {
-            items(groupedByApp, key = { it.key }) { entry ->
-                val latest = entry.value.first()
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            selectedAppFilter = entry.key
-                            groupByApp = false
-                        },
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppIconAvatar(pkg = latest.pkg, appName = entry.key)
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(entry.key, style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                latest.body.ifEmpty { latest.title },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                "${entry.value.size} 条",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (!searching) {
+            DayBar(day, today, { selectDay(it); top() }) {
+                if (day < today) TextButton(onClick = { selectDay(today); top() }) { Text("今天") }
+                IconButton(onClick = { searching = true; selectedHour = null; top() }) {
+                    Icon(Icons.Rounded.Search, "搜索通知")
                 }
             }
         } else {
-            items(filteredItems, key = { it.id }) { item ->
-                NotificationInboxCard(
-                    item = item,
-                    onCopy = { text, msg ->
-                        copyToClipboard(context, text)
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    },
-                    onMuteApp = {
-                        if (item.pkg.isNotEmpty()) {
-                            prefs.addIgnoredNotifPackage(item.pkg)
-                            Toast.makeText(context, "已将「${item.appName}」加入免收录名单", Toast.LENGTH_SHORT).show()
-                            onMuteChanged()
-                        }
-                    }
-                )
+            val request = remember { FocusRequester() }
+            LaunchedEffect(Unit) { request.requestFocus() }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextField(query, { query = it; selectedHour = null; top() },
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).focusRequester(request),
+                    placeholder = { Text("搜索通知、应用、验证码", style = MaterialTheme.typography.bodyMedium) },
+                    singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Rounded.Close, "清空搜索")
+                    } },
+                    colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface, focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent))
+                TextButton(onClick = ::closeSearch) { Text("取消") }
+            }
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(selected = allDays, onClick = { allDays = true; top() }, label = { Text("全部日期") })
+                FilterChip(selected = !allDays, onClick = { allDays = false; top() }, label = { Text(dayText(day, today)) })
             }
         }
-
-        item { Spacer(Modifier.height(12.dp)) }
-    }
-}
-
-@Composable
-private fun NotificationInboxCard(
-    item: NotifItem,
-    onCopy: (String, String) -> Unit,
-    onMuteApp: () -> Unit
-) {
-    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable {
-                val full = if (item.body.isNotEmpty()) "${item.title}\n${item.body}" else item.title
-                onCopy(full, "已复制通知内容")
-            },
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIconAvatar(pkg = item.pkg, appName = item.appName, sizeDp = 32)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = item.appName,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = timeFmt.format(Date(item.timestamp)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (item.pkg.isNotEmpty()) {
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = "更多",
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("复制全文") },
-                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCopy("${item.title}\n${item.body}".trim(), "已复制全文")
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("屏蔽「${item.appName}」的通知") },
-                                leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onMuteApp()
-                                }
-                            )
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+            if (!notifListenerEnabled || !prefs.isNotifArchiveEnabled) item {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (!notifListenerEnabled) "开启通知使用权，开始收录" else "通知收录已暂停",
+                        modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    TextButton(onClick = {
+                        if (!notifListenerEnabled) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        else { prefs.isNotifArchiveEnabled = true; onMuteChanged() }
+                    }) { Text(if (!notifListenerEnabled) "去开启" else "恢复") }
+                }
+            }
+            item(key = "hours") {
+                if (records == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else if (!global && filtered.isNotEmpty()) {
+                    NotificationHours(counts, filtered.map { it.identity }.distinct().size, selectedHour) { selectedHour = it }
+                }
+            }
+            stickyHeader(key = "modes") {
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical = 10.dp)) {
+                    ChoiceBar(listOf("时间线", "按应用", "验证码"), mode) {
+                        mode = it
+                        app = null
+                        selectedHour = null
+                        top()
+                    }
+                    if (app != null || selectedHour != null || global) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (app != null) {
+                                InputChip(selected = true, onClick = { showApp(null) },
+                                    modifier = Modifier.weight(1f, false),
+                                    label = { Text(source.firstOrNull { it.identity == app }?.appName ?: "应用",
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    trailingIcon = { Icon(Icons.Rounded.Close, "所有应用", Modifier.size(16.dp)) })
+                            }
+                            if (!global && selectedHour != null) {
+                                InputChip(selected = true, onClick = { selectedHour = null; top() },
+                                    label = { Text(hourRange(selectedHour!!)) },
+                                    trailingIcon = { Icon(Icons.Rounded.Close, "查看全天", Modifier.size(16.dp)) })
+                            }
+                            Spacer(Modifier.weight(0.005f))
+                            Text(if (hasMore) "已显示 ${visible.size} 条" else "${visible.size} 条",
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(8.dp))
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.height(8.dp))
-
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            if (item.body.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = item.body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (visible.isEmpty() && records != null) item {
+                EmptyHistory(Icons.Rounded.NotificationsNone,
+                    when {
+                        query.isNotBlank() -> "没找到匹配的通知"
+                        selectedHour != null -> "这一小时很安静"
+                        mode == 2 -> "这一天没有识别到验证码"
+                        else -> "这一天没有收录通知"
+                    }, when {
+                        selectedHour != null -> "左右滑动上方的时间图，看看其他时段。"
+                        query.isNotBlank() -> "换个关键词或搜索全部日期。"
+                        else -> "试试切换日期，或搜索以前的消息。"
+                    })
+            } else if (mode == 1) {
+                items(groups, key = { "app:${it.first().identity}" }) { group ->
+                    val n = group.first()
+                    Surface(onClick = { showApp(n.identity) }, shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.padding(bottom = 8.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppIconAvatar(n.pkg, n.appName)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(n.appName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(n.body.ifEmpty { n.title }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text("${group.size} 条", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp))
+                        }
+                    }
+                }
+            } else {
+                val sections = visible.groupBy { n ->
+                    val dt = localTime(n.timestamp)
+                    if (global) dayText(dt.toLocalDate(), today) else period(dt.hour)
+                }
+                for ((key, entries) in sections) {
+                    item(key = "period:$key") {
+                        val hour = localTime(entries.first().timestamp).hour
+                        Row(Modifier.padding(start = 6.dp, top = 8.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Icon(when {
+                                global -> Icons.Rounded.CalendarToday
+                                hour < 6 || hour >= 18 -> Icons.Rounded.DarkMode
+                                hour < 12 -> Icons.Rounded.WbTwilight
+                                else -> Icons.Rounded.LightMode
+                            }, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("  $key", style = MaterialTheme.typography.titleSmall)
+                            Text("   ${entries.size} 条", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    itemsIndexed(entries, key = { _, n -> n.id }) { i, n ->
+                        NoticeRow(n, i == 0, i == entries.lastIndex) { opened = n }
+                    }
+                }
             }
-
-            if (item.otpCode != null) {
-                Spacer(Modifier.height(10.dp))
-                AssistChip(
-                    onClick = { onCopy(item.otpCode, "已复制验证码 ${item.otpCode}") },
-                    label = { Text("复制验证码 ${item.otpCode}") },
-                    leadingIcon = { Icon(Icons.Rounded.Password, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    shape = RoundedCornerShape(50)
-                )
+            if (hasMore) item {
+                TextButton(onClick = { limit += 500 }, modifier = Modifier.fillMaxWidth()) { Text("查看更多历史结果") }
             }
+            item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+    opened?.let { n ->
+        NoticeSheet(n, { opened = null }, { showApp(n.identity); opened = null }) {
+            prefs.addIgnoredNotifPackage(n.pkg)
+            Toast.makeText(context, "不再收录来自${n.appName}的通知，可在设置中恢复", Toast.LENGTH_SHORT).show()
+            opened = null
+            onMuteChanged()
         }
     }
 }
 
+private fun period(hour: Int) = when (hour) {
+    in 0..5 -> "凌晨"
+    in 6..11 -> "上午"
+    in 12..17 -> "下午"
+    else -> "晚上"
+}
+
+private fun hourRange(hour: Int) = String.format(Locale.US, "%02d:00 至 %02d:59", hour, hour)
+
+@Composable
+private fun NotificationHours(counts: IntArray, apps: Int, selected: Int?, onSelect: (Int?) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val max = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
+    val haptic = LocalHapticFeedback.current
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surface)
+        .padding(horizontal = 20.dp, vertical = 16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${if (selected == null) counts.sum() else counts[selected]} 条", style = MaterialTheme.typography.headlineSmall)
+            Text(if (selected == null) "   来自 $apps 个应用" else "   ${hourRange(selected)}",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            if (selected == null) {
+                Icon(Icons.Rounded.Swipe, null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                Text("  滑动筛选", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            } else TextButton(onClick = { onSelect(null) }, modifier = Modifier.height(36.dp)) { Text("全天") }
+        }
+        Spacer(Modifier.height(12.dp))
+        Canvas(Modifier.fillMaxWidth().height(68.dp)
+            .scrubTime("每小时的通知数量，滑动筛选", (selected ?: 0) / 23f) { fraction ->
+                val hour = (24 * fraction).toInt().coerceAtMost(23)
+                if (hour != selected) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect(hour)
+                }
+            }) {
+            val step = size.width / 24f
+            val w = step * .64f
+            for (i in counts.indices) {
+                val h = if (counts[i] == 0) 4.dp.toPx() else size.height * (.16f + .84f * sqrt(counts[i].toFloat() / max))
+                val color = when {
+                    selected == i -> colors.primary
+                    counts[i] == 0 -> colors.outline
+                    selected != null -> colors.primary.copy(alpha = .22f)
+                    else -> colors.primary.copy(alpha = .45f + .55f * counts[i] / max)
+                }
+                val x = (i + .5f) * step - w / 2
+                if (selected == i) drawRoundRect(colors.primaryContainer, Offset(x, 0f), Size(w, size.height), CornerRadius(w / 2))
+                drawRoundRect(color, Offset(x, size.height - h), Size(w, h), CornerRadius(w / 2))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        HourLabels()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NoticeRow(item: NotifItem, first: Boolean, last: Boolean, open: () -> Unit) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(if (first) 22.dp else 0.dp, if (first) 22.dp else 0.dp,
+        if (last) 22.dp else 0.dp, if (last) 22.dp else 0.dp)
+    Row(Modifier.fillMaxWidth().clip(shape).background(colors.surface)
+        .combinedClickable(onClick = open, onLongClickLabel = "复制全文",
+            onLongClick = { copyToClipboard(context, item.fullText) })
+        .padding(horizontal = 14.dp).drawBehind {
+            val x = 17.dp.toPx()
+            val mid = 30.dp.toPx()
+            drawLine(colors.outline, Offset(x, if (first) mid else 0f),
+                Offset(x, if (last) mid else size.height), 1.5.dp.toPx())
+        }.padding(vertical = 14.dp)) {
+        AppIconAvatar(item.pkg, item.appName, 34)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(item.appName, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(timeText(item.timestamp), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
+            }
+            if (item.title != item.appName || item.body.isBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (item.body.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(item.body, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (item.otpCode != null) CopyCode(item.otpCode)
+        }
+    }
+}
+
+private val NotifItem.fullText get() = "$title\n$body".trim()
+
+@Composable
+private fun CopyCode(code: String) {
+    val context = LocalContext.current
+    FilledTonalButton(onClick = { copyToClipboard(context, code) }) {
+        Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp))
+        Text("  复制 $code")
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NoticeSheet(item: NotifItem, dismiss: () -> Unit, showApp: () -> Unit, mute: () -> Unit) {
+    val context = LocalContext.current
+    val time = localTime(item.timestamp).format(DateTimeFormatter.ofPattern("yyyy年M月d日  HH:mm:ss"))
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AppIconAvatar(item.pkg, item.appName)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(item.appName, style = MaterialTheme.typography.titleMedium)
+                    Text(time, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = dismiss) { Icon(Icons.Rounded.Close, "收起") }
+            }
+            Spacer(Modifier.height(18.dp))
+            Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(item.body, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (item.otpCode != null) CopyCode(item.otpCode)
+                Button(onClick = { copyToClipboard(context, item.fullText); dismiss() }, Modifier.weight(1f)) {
+                    Text("复制全文")
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = showApp) { Text("只看此应用") }
+                if (item.pkg.isNotEmpty()) TextButton(onClick = mute) {
+                    Text("停止收录此应用", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
 @Composable
 private fun AppIconAvatar(pkg: String, appName: String, sizeDp: Int = 38) {
     val context = LocalContext.current
-    val bitmap = remember(pkg) { loadAppIconBitmap(context, pkg) }
+    val bitmap by produceState<ImageBitmap?>(null, pkg) {
+        value = withContext(Dispatchers.IO) { loadAppIconBitmap(context, pkg) }
+    }
     if (bitmap != null) {
         Image(
-            bitmap = bitmap,
+            bitmap = requireNotNull(bitmap),
             contentDescription = appName,
             modifier = Modifier
                 .size(sizeDp.dp)
                 .clip(RoundedCornerShape(10.dp))
         )
     } else {
+        val tint = when (Math.floorMod(appName.hashCode(), 3)) {
+            1 -> MaterialTheme.colorScheme.secondary
+            2 -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.primary
+        }
         Box(
             modifier = Modifier
                 .size(sizeDp.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .clip(RoundedCornerShape(11.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .background(tint.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = appName.take(1).uppercase(),
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
+                color = tint
             )
         }
     }
@@ -432,4 +465,5 @@ private fun loadAppIconBitmap(context: Context, pkg: String): ImageBitmap? {
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("ganlu", text))
+    if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
 }

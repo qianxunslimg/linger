@@ -15,8 +15,18 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.qianxunslimg.ganlu.domain.Track
+import java.time.LocalDate
+import kotlinx.coroutines.delay
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.core.view.WindowCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -41,22 +51,32 @@ import com.qianxunslimg.ganlu.ui.screens.SettingsScreen
 import com.qianxunslimg.ganlu.ui.theme.GanluTheme
 
 class MainActivity : ComponentActivity() {
-    companion object {
-        private const val REQ_PERMS = 101
-        private const val REQ_BG_LOC = 102
-    }
-
     private val refreshTick = mutableIntStateOf(0)
     private var uiRefreshReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        applyExcludeFromRecents(Prefs(this).isExcludeFromRecents)
+        val prefs = Prefs(this)
+        applyExcludeFromRecents(prefs.isExcludeFromRecents)
 
         setContent {
-            GanluTheme {
+            var theme by remember { mutableStateOf(prefs.themeMode ?: Prefs.ThemeMode.SYSTEM) }
+            val dark = when (theme) {
+                Prefs.ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                Prefs.ThemeMode.LIGHT -> false
+                Prefs.ThemeMode.DARK -> true
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            GanluTheme(dark) {
                 GanluRootApp(
+                    theme = theme,
+                    onThemeChanged = { theme = it; prefs.themeMode = it },
                     refreshTick = refreshTick.intValue,
                     hasCorePerms = hasCorePermissions(),
                     hasBgLocPerm = hasBackgroundLocationPermission(),
@@ -86,9 +106,13 @@ class MainActivity : ComponentActivity() {
         unregisterUiReceiver()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    private val corePermissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refreshTick.intValue++
+    }
+
+    private val samplePermissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (grants.values.any { it }) triggerSampleNow()
+        else Toast.makeText(this, "需要位置权限才能定位", Toast.LENGTH_SHORT).show()
         refreshTick.intValue++
     }
 
@@ -102,27 +126,25 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun triggerSampleNow() {
-        if (!GanluMonitorService.isRunning) {
-            startForegroundService(Intent(this, GanluMonitorService::class.java).apply {
-                action = GanluMonitorService.ACTION_START
-            })
-            Toast.makeText(this, "已启动黑匣子并触发定位采样", Toast.LENGTH_SHORT).show()
-            window.decorView.postDelayed({ refreshTick.intValue++ }, 400L)
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            samplePermissionRequest.launch(arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
             return
         }
-        startService(Intent(this, GanluMonitorService::class.java).apply {
+        val intent = Intent(this, GanluMonitorService::class.java).apply {
             action = GanluMonitorService.ACTION_SAMPLE_NOW
-        })
-        Toast.makeText(this, "正在拉取定位（5秒超时熔断保护）", Toast.LENGTH_SHORT).show()
+        }
+        if (GanluMonitorService.isRunning) startService(intent) else startForegroundService(intent)
     }
 
     private fun hasCorePermissions(): Boolean {
         val loc = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val bt = Build.VERSION.SDK_INT < 31 ||
             checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-        val notif = Build.VERSION.SDK_INT < 33 ||
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        return loc && bt && notif
+        val motion = Build.VERSION.SDK_INT < 29 ||
+            checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+        return loc && bt && motion
     }
 
     private fun requestCorePermissions() {
@@ -133,7 +155,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 31) req.add(Manifest.permission.BLUETOOTH_CONNECT)
         if (Build.VERSION.SDK_INT >= 33) req.add(Manifest.permission.POST_NOTIFICATIONS)
         if (Build.VERSION.SDK_INT >= 29) req.add(Manifest.permission.ACTIVITY_RECOGNITION)
-        requestPermissions(req.toTypedArray(), REQ_PERMS)
+        corePermissionRequest.launch(req.toTypedArray())
     }
 
     private fun hasBackgroundLocationPermission(): Boolean {
@@ -143,12 +165,16 @@ class MainActivity : ComponentActivity() {
 
     private fun requestBackgroundLocation() {
         if (Build.VERSION.SDK_INT >= 29) {
-            if (!hasCorePermissions()) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "请先授予基础定位权限", Toast.LENGTH_SHORT).show()
                 requestCorePermissions()
                 return
             }
-            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOC)
+            if (Build.VERSION.SDK_INT >= 30) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } else {
+                corePermissionRequest.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            }
         }
     }
 
@@ -190,11 +216,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val f = IntentFilter(GanluMonitorService.ACTION_UI_REFRESH)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(uiRefreshReceiver, f, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(uiRefreshReceiver, f)
-        }
+        ContextCompat.registerReceiver(this, uiRefreshReceiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private fun unregisterUiReceiver() {
@@ -210,6 +232,8 @@ private data class NavTab(val label: String, val icon: ImageVector)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GanluRootApp(
+    theme: Prefs.ThemeMode,
+    onThemeChanged: (Prefs.ThemeMode) -> Unit,
     refreshTick: Int,
     hasCorePerms: Boolean,
     hasBgLocPerm: Boolean,
@@ -223,12 +247,29 @@ private fun GanluRootApp(
     onExcludeFromRecentsChanged: (Boolean) -> Unit,
     onRefresh: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var showSettings by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     val running = remember(refreshTick) { GanluMonitorService.isRunning }
 
+    val screens = rememberSaveableStateHolder()
+    var dayKey by rememberSaveable { mutableStateOf<Long?>(null) }
+    var track by rememberSaveable { mutableStateOf(Track.ALL) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(refreshTick) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(60_000L - now % 60_000L)
+        }
+    }
+    val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val day = dayKey?.let(LocalDate::ofEpochDay) ?: today
+    val selectDay: (LocalDate) -> Unit = { dayKey = it.takeUnless { d -> d == today }?.toEpochDay() }
+
     if (showSettings) {
+        BackHandler { showSettings = false }
         SettingsScreen(
+            theme = theme,
+            onThemeChanged = onThemeChanged,
             hasCorePerms = hasCorePerms,
             hasBgLocPerm = hasBgLocPerm,
             notifListenerEnabled = notifListenerEnabled,
@@ -336,14 +377,17 @@ private fun GanluRootApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (selectedTab) {
-                0 -> FootprintsScreen(refreshTick = refreshTick, onSampleNow = onSampleNow)
-                1 -> NotificationsScreen(
-                    refreshTick = refreshTick,
-                    notifListenerEnabled = notifListenerEnabled,
-                    onMuteChanged = onRefresh
-                )
-                2 -> DeviceScreen(refreshTick = refreshTick)
+            screens.SaveableStateProvider(selectedTab) {
+                when (selectedTab) {
+                    0 -> FootprintsScreen(day, today, selectDay, track, { track = it }, now, onSampleNow)
+                    1 -> NotificationsScreen(day, today, selectDay, refreshTick, notifListenerEnabled, onRefresh)
+                    2 -> DeviceScreen(refreshTick, today, now) {
+                        screens.removeState(0)
+                        selectDay(today)
+                        track = it
+                        selectedTab = 0
+                    }
+                }
             }
         }
     }

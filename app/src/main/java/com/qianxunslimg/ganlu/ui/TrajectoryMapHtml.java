@@ -2,8 +2,7 @@ package com.qianxunslimg.ganlu.ui;
 
 import com.qianxunslimg.ganlu.data.EventRecord;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 
@@ -13,16 +12,15 @@ import java.util.Locale;
  */
 public class TrajectoryMapHtml {
 
-    public static String buildHtml(List<EventRecord> points, boolean darkTheme) {
+    public static String buildHtml(List<EventRecord> points, Set<Integer> breaks, boolean darkTheme) {
         StringBuilder ptsJson = new StringBuilder("[");
-        SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.US);
         for (int i = 0; i < points.size(); i++) {
             EventRecord r = points.get(i);
             if (r.lat == null || r.lon == null) continue;
             if (ptsJson.length() > 1) ptsJson.append(",");
             ptsJson.append("{lat:").append(String.format(Locale.US, "%.6f", r.lat))
                     .append(",lon:").append(String.format(Locale.US, "%.6f", r.lon))
-                    .append(",t:'").append(fmt.format(new Date(r.timestamp))).append("'}");
+                    .append(",gap:").append(breaks.contains(i)).append("}");
         }
         ptsJson.append("]");
 
@@ -72,15 +70,18 @@ public class TrajectoryMapHtml {
                 + "m=1-EE*m*m;let s=Math.sqrt(m);"
                 + "dLat=(dLat*180)/((A*(1-EE))/(m*s)*PI);dLon=(dLon*180)/(A/s*Math.cos(rad)*PI);"
                 + "return{lat:lat+dLat,lon:lon+dLon};}"
-                + "const PTS=RAW_PTS.map(p=>{const g=wgsToGcj(p.lat,p.lon);return{lat:g.lat,lon:g.lon,t:p.t};});"
+                + "const PTS=RAW_PTS.map(p=>{const g=wgsToGcj(p.lat,p.lon);return{lat:g.lat,lon:g.lon,gap:p.gap};});"
                 + "let centerLat=39.9042,centerLon=116.4074,zoom=15;"
                 + "if(PTS.length>0){"
                 + "  let minLat=90,maxLat=-90,minLon=180,maxLon=-180;"
                 + "  for(const p of PTS){minLat=Math.min(minLat,p.lat);maxLat=Math.max(maxLat,p.lat);minLon=Math.min(minLon,p.lon);maxLon=Math.max(maxLon,p.lon);}"
                 + "  centerLat=(minLat+maxLat)/2;centerLon=(minLon+maxLon)/2;"
                 + "  const span=Math.max(maxLat-minLat,maxLon-minLon);"
-                + "  if(span>0.12)zoom=11;else if(span>0.05)zoom=12;else if(span>0.02)zoom=13;else if(span>0.008)zoom=14;else zoom=15;"
+                + "  const rangeX=(maxLon-minLon)*256/360,rangeY=(maxLat-minLat)*256/360/Math.cos(centerLat*PI/180);"
+                + "  const fit=Math.min(Math.max(100,innerWidth-96)/rangeX,Math.max(90,innerHeight-56)/rangeY);"
+                + "  if(span>0)zoom=Math.max(4,Math.min(16,Math.floor(Math.log2(fit))));"
                 + "}"
+                + "const overview={lat:centerLat,lon:centerLon,zoom};let selected=-1;"
                 + "const tc=document.getElementById('tiles'),oc=document.getElementById('overlay');"
                 + "const tctx=tc.getContext('2d'),octx=oc.getContext('2d');"
                 + "const tileCache=new Map();"
@@ -101,7 +102,7 @@ public class TrajectoryMapHtml {
                 + "    const key=zoom+'/'+ntx+'/'+ty;"
                 + "    const dx=Math.round(tx*256-x0),dy=Math.round(ty*256-y0);"
                 + "    let img=tileCache.get(key);"
-                + "    if(!img){img=new Image();img.crossOrigin='anonymous';"
+                + "    if(!img){img=new Image();"
                 + "      const sub=(Math.abs(ntx+ty)%4)+1;"
                 + "      img.onload=()=>draw();"
                 + "      img.src='https://webrd0'+sub+'.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x='+ntx+'&y='+ty+'&z='+zoom;"
@@ -113,13 +114,13 @@ public class TrajectoryMapHtml {
                 + "  if(PTS.length===0)return;"
                 + "  if(PTS.length>1){"
                 + "    octx.beginPath();"
-                + "    PTS.forEach((p,i)=>{const px=lonToX(p.lon,zoom)-x0,py=latToY(p.lat,zoom)-y0;if(i===0)octx.moveTo(px,py);else octx.lineTo(px,py);});"
+                + "    PTS.forEach((p,i)=>{const px=lonToX(p.lon,zoom)-x0,py=latToY(p.lat,zoom)-y0;if(i===0||p.gap)octx.moveTo(px,py);else octx.lineTo(px,py);});"
                 + "    octx.strokeStyle='" + lineGlow + "';octx.lineWidth=11;octx.lineCap='round';octx.lineJoin='round';octx.stroke();"
                 + "    octx.strokeStyle='" + lineColor + "';octx.lineWidth=4;octx.stroke();"
                 + "  }"
                 + "  PTS.forEach((p,i)=>{"
                 + "    const px=lonToX(p.lon,zoom)-x0,py=latToY(p.lat,zoom)-y0;"
-                + "    const isLast=i===PTS.length-1,isFirst=i===0;"
+                + "    const isLast=i===(selected<0?PTS.length-1:selected),isFirst=i===0;"
                 + "    if(isLast){"
                 + "      octx.beginPath();octx.arc(px,py,14,0,PI*2);octx.fillStyle='" + lineGlow + "';octx.fill();"
                 + "      octx.beginPath();octx.arc(px,py,6.5,0,PI*2);octx.fillStyle='" + lineColor + "';octx.fill();"
@@ -131,10 +132,10 @@ public class TrajectoryMapHtml {
                 + "  });"
                 + "}"
                 + "function adjZoom(d){zoom=Math.max(4,Math.min(18,zoom+d));draw();}"
-                + "window.focusLatLon=function(lat,lon){const g=wgsToGcj(lat,lon);centerLat=g.lat;centerLon=g.lon;zoom=Math.max(zoom,16);draw();};"
+                + "window.focusIndex=function(i){if(i===selected)return;selected=i;const g=PTS[i]||overview;centerLat=g.lat;centerLon=g.lon;zoom=i<0?overview.zoom:16;draw();};"
                 + "let drag=null;"
                 + "const wrap=document.getElementById('wrap');"
-                + "wrap.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,cx:lonToX(centerLon,zoom),cy:latToY(centerLat,zoom)};wrap.setPointerCapture(e.pointerId);});"
+                + "wrap.addEventListener('pointerdown',e=>{if(e.target.closest('.zoom'))return;drag={x:e.clientX,y:e.clientY,cx:lonToX(centerLon,zoom),cy:latToY(centerLat,zoom)};wrap.setPointerCapture(e.pointerId);});"
                 + "wrap.addEventListener('pointermove',e=>{if(!drag)return;"
                 + "  const nx=drag.cx-(e.clientX-drag.x),ny=drag.cy-(e.clientY-drag.y);"
                 + "  const n=Math.pow(2,zoom)*256;"

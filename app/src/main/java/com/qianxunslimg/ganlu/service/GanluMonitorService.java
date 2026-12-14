@@ -8,6 +8,8 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -39,10 +41,11 @@ import com.qianxunslimg.ganlu.data.EventDbHelper;
 import com.qianxunslimg.ganlu.data.EventRecord;
 import com.qianxunslimg.ganlu.data.Prefs;
 
-import java.util.Collections;
-import java.util.LinkedHashSet;
+import org.json.JSONObject;
+
+import java.util.HashMap;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 
 /**
  * Low-power non-root personal device black-box monitor service.
@@ -59,7 +62,7 @@ public class GanluMonitorService extends Service {
     public static final String ACTION_SAMPLE_NOW = "com.qianxunslimg.ganlu.action.SAMPLE_NOW";
     public static final String ACTION_UI_REFRESH = "com.qianxunslimg.ganlu.action.UI_REFRESH";
 
-    private static final String CHANNEL_ID = "ganlu_monitor_channel";
+    public static final String CHANNEL_ID = "ganlu_monitor_channel";
     private static final int NOTIF_ID = 1001;
     private static final long ACTIVE_FIX_TIMEOUT_MS = 5000L;
 
@@ -70,7 +73,11 @@ public class GanluMonitorService extends Service {
     public static volatile String latestLocationSummary = "等待采样";
     public static volatile long lastLocationSampleTs = 0L;
     public static volatile String lastLocationStrategyNote = "尚未触发";
-    public static final Set<String> connectedBtDevices = Collections.synchronizedSet(new LinkedHashSet<>());
+    private final Map<String, String> connectedBtDevices = new HashMap<>();
+    private Network trackedWifi;
+    private Network initialWifi;
+    private long lastFixTs;
+
 
     private EventDbHelper db;
     private Prefs prefs;
@@ -105,7 +112,7 @@ public class GanluMonitorService extends Service {
         @Override
         public void run() {
             cancelActiveFix();
-            lastLocationStrategyNote = "主动定位 5s 超时熔断（可能处于室内/地下）";
+            lastLocationStrategyNote = "暂时无法定位，请在信号良好处重试";
             notifyUiRefresh();
         }
     };
@@ -128,7 +135,7 @@ public class GanluMonitorService extends Service {
 
         if (ACTION_STOP.equals(action)) {
             prefs.setServiceEnabled(false);
-            db.insertEvent(EventRecord.CAT_SYSTEM, "黑匣子服务已停止", "用户手动暂停后台记录");
+            db.insertEvent(EventRecord.CAT_SYSTEM, "后台记录已暂停", "用户手动暂停后台记录");
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -139,14 +146,14 @@ public class GanluMonitorService extends Service {
         }
 
         prefs.setServiceEnabled(true);
-        startForegroundSafe(buildNotification("正在初始化传感器探针…"));
-
         if (!isRunning) {
+            // 前台服务只发布一次。定位、亮灭屏等高频事件仅触发应用内刷新。
+            startForegroundSafe(buildNotification());
             isRunning = true;
-            startAllProbes();
             db.insertEvent(EventRecord.CAT_SYSTEM, "后台记录已启动",
                     "采样间隔 " + prefs.getLocationIntervalSec() + "s · 低功耗模式");
-            updateNotification();
+            startAllProbes();
+            if (ACTION_SAMPLE_NOW.equals(action)) runSmartLocationTick(true);
             notifyUiRefresh();
         }
         return START_STICKY;
@@ -179,10 +186,10 @@ public class GanluMonitorService extends Service {
 
     private void startAllProbes() {
         registerSystemBroadcasts();
+        snapshotBluetooth();
         registerWifiCallback();
         registerSensors();
         registerPassiveLocation();
-        queryInitialWifiState();
         logBatterySnapshot("服务启动电池快照");
 
         handler.removeCallbacks(locationTickRunnable);
@@ -191,6 +198,9 @@ public class GanluMonitorService extends Service {
 
     private void stopAllProbes() {
         handler.removeCallbacksAndMessages(null);
+        isOnWifi = false;
+        currentWifiSsid = "未连接";
+        connectedBtDevices.clear();
         cancelActiveFix();
 
         if (passiveListener != null && locationManager != null) {
@@ -238,7 +248,7 @@ public class GanluMonitorService extends Service {
                             record(EventRecord.CAT_BLUETOOTH, "蓝牙已开启", "系统蓝牙开关打开");
                         } else if (st == BluetoothAdapter.STATE_OFF) {
                             connectedBtDevices.clear();
-                            record(EventRecord.CAT_BLUETOOTH, "蓝牙已关闭", "系统蓝牙开关关闭");
+                            recordLink(EventRecord.CAT_BLUETOOTH, "off", "", "", "蓝牙已关闭", "系统蓝牙开关关闭");
                         }
                         break;
                     case Intent.ACTION_SCREEN_ON:
@@ -279,8 +289,48 @@ public class GanluMonitorService extends Service {
         }
     }
 
+    // 启动时只记已观测到的连接。耳机可同时存在于多个 profile，按地址去重。
+    private void snapshotBluetooth() {
+        if (!hasBluetoothConnectPermission()) return;
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null) return;
+        try {
+            if (!adapter.isEnabled()) return;
+            for (BluetoothDevice device : manager.getConnectedDevices(BluetoothProfile.GATT)) {
+                recordBluetooth(device, true, true);
+            }
+            BluetoothProfile.ServiceListener listener = new BluetoothProfile.ServiceListener() {
+                @Override public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                    try {
+                        if (isRunning && hasBluetoothConnectPermission()) {
+                            for (BluetoothDevice device : proxy.getConnectedDevices()) {
+                                recordBluetooth(device, true, true);
+                            }
+                        }
+                    } catch (SecurityException ignored) {
+                        // 权限可能在异步回调到达之前被收回。
+                    } finally {
+                        adapter.closeProfileProxy(profile, proxy);
+                    }
+                }
+                @Override public void onServiceDisconnected(int profile) {}
+            };
+            adapter.getProfileProxy(getApplicationContext(), listener, BluetoothProfile.A2DP);
+            adapter.getProfileProxy(getApplicationContext(), listener, BluetoothProfile.HEADSET);
+        } catch (SecurityException | IllegalStateException ignored) {
+            // 仍可使用后续系统连接广播。
+        }
+    }
+
     private void handleBluetoothAcl(Intent intent, boolean connected) {
-        BluetoothDevice dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+        BluetoothDevice device = Build.VERSION.SDK_INT >= 33
+                ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class)
+                : intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+        recordBluetooth(device, connected, false);
+    }
+
+    private void recordBluetooth(BluetoothDevice dev, boolean connected, boolean snapshot) {
         String name = "未知蓝牙设备";
         String addr = "";
         if (dev != null) {
@@ -296,74 +346,105 @@ public class GanluMonitorService extends Service {
                 name = "蓝牙设备(未授权)";
             }
         }
+        String key = addr.isEmpty() ? name : addr;
         if (connected) {
-            connectedBtDevices.add(name);
-            record(EventRecord.CAT_BLUETOOTH, "连接蓝牙: " + name,
-                    addr.isEmpty() ? "ACL 已建立连接" : "MAC: " + addr);
+            if (connectedBtDevices.put(key, name) != null) return;
         } else {
-            connectedBtDevices.remove(name);
-            record(EventRecord.CAT_BLUETOOTH, "断开蓝牙: " + name,
-                    addr.isEmpty() ? "ACL 连接已断开" : "MAC: " + addr);
+            String previousName = connectedBtDevices.remove(key);
+            if (previousName != null) name = previousName;
         }
+        String action = snapshot ? "snapshot" : connected ? "connect" : "disconnect";
+        recordLink(EventRecord.CAT_BLUETOOTH, action, name, addr,
+                (connected ? "连接蓝牙: " : "断开蓝牙: ") + name,
+                snapshot ? "开始记录时已连接" : connected ? "设备已连接" : "设备已断开");
+    }
+
+    private void recordLink(String category, String action, String name, String deviceId,
+                            String title, String detail) {
+        Map<String, String> fields = new HashMap<>();
+        fields.put("action", action);
+        fields.put("name", name);
+        if (!deviceId.isEmpty()) fields.put("deviceId", deviceId);
+        db.insertEvent(category, title, detail, null, null, new JSONObject(fields).toString());
+        notifyUiRefresh();
     }
 
     private void registerWifiCallback() {
         if (connectivityManager == null) return;
         NetworkRequest req = new NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .build();
-        wifiCallback = new ConnectivityManager.NetworkCallback() {
-            @Override
-            public void onAvailable(Network network) {
-                isOnWifi = true;
-                String ssid = readCurrentWifiSsid();
-                currentWifiSsid = ssid;
-                record(EventRecord.CAT_WIFI, "连上 Wi-Fi: " + ssid, "进入 Wi-Fi 锚定状态");
-            }
-
-            @Override
-            public void onLost(Network network) {
-                String prev = currentWifiSsid;
-                isOnWifi = false;
-                currentWifiSsid = "未连接";
-                significantMotionSeen = true;
-                record(EventRecord.CAT_WIFI, "断开 Wi-Fi: " + prev, "已离开 Wi-Fi，准备恢复动态定位");
-            }
-        };
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build();
         try {
-            connectivityManager.registerNetworkCallback(req, wifiCallback);
-        } catch (Throwable ignored) {}
+            initialWifi = connectivityManager.getActiveNetwork();
+            wifiCallback = Build.VERSION.SDK_INT >= 31
+                    ? new WifiHistoryCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO)
+                    : new WifiHistoryCallback();
+            connectivityManager.registerNetworkCallback(req, wifiCallback, handler);
+        } catch (SecurityException ignored) {
+            lastLocationStrategyNote = "无法读取 Wi-Fi 状态";
+        }
     }
 
-    private void queryInitialWifiState() {
-        try {
-            if (connectivityManager != null) {
-                Network active = connectivityManager.getActiveNetwork();
-                NetworkCapabilities caps = active != null ? connectivityManager.getNetworkCapabilities(active) : null;
-                isOnWifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
-                currentWifiSsid = isOnWifi ? readCurrentWifiSsid() : "未连接";
+    // 回调在主线程串行处理。网络切换时，新网络可能先于旧网络的 onLost 到达。
+    private final class WifiHistoryCallback extends ConnectivityManager.NetworkCallback {
+        WifiHistoryCallback() { super(); }
+        @android.annotation.TargetApi(31)
+        WifiHistoryCallback(int flags) { super(flags); }
+
+        @Override public void onAvailable(Network network) {
+            trackedWifi = network;
+        }
+
+        @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+            if (!isRunning || !network.equals(trackedWifi)) return;
+            WifiInfo info = Build.VERSION.SDK_INT >= 29 && caps.getTransportInfo() instanceof WifiInfo
+                    ? (WifiInfo) caps.getTransportInfo() : null;
+            String ssid = wifiName(info);
+            if (ssid == null) ssid = readCurrentWifiSsid();
+            if (ssid == null) {
+                if (isOnWifi && network.equals(lastNamedNetwork)) return;
+                ssid = "名称不可用";
             }
-        } catch (Throwable ignored) {}
+            lastNamedNetwork = network;
+            if (isOnWifi && ssid.equals(currentWifiSsid)) return;
+            boolean snapshot = network.equals(initialWifi);
+            initialWifi = null;
+            isOnWifi = true;
+            currentWifiSsid = ssid;
+            recordLink(EventRecord.CAT_WIFI, snapshot ? "snapshot" : "connect", ssid, "",
+                    "连上 Wi-Fi: " + ssid, snapshot ? "开始记录时已连接" : "接入无线网络");
+        }
+
+        private Network lastNamedNetwork;
+
+        @Override public void onLost(Network network) {
+            if (!isRunning || !network.equals(trackedWifi)) return;
+            trackedWifi = null;
+            if (!isOnWifi) return;
+            String prev = currentWifiSsid;
+            isOnWifi = false;
+            currentWifiSsid = "未连接";
+            significantMotionSeen = true;
+            recordLink(EventRecord.CAT_WIFI, "disconnect", prev, "", "断开 Wi-Fi: " + prev, "离开无线网络");
+        }
+    }
+
+    private static String wifiName(WifiInfo info) {
+        if (info == null || info.getSSID() == null) return null;
+        String raw = info.getSSID();
+        if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length() >= 2) {
+            raw = raw.substring(1, raw.length() - 1);
+        }
+        return raw.isEmpty() || WifiManager.UNKNOWN_SSID.equals(raw) ? null : raw;
     }
 
     @SuppressWarnings("deprecation")
     private String readCurrentWifiSsid() {
         try {
-            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm != null) {
-                WifiInfo info = wm.getConnectionInfo();
-                if (info != null && info.getSSID() != null) {
-                    String raw = info.getSSID();
-                    if (raw.startsWith("\"") && raw.endsWith("\"") && raw.length() >= 2) {
-                        raw = raw.substring(1, raw.length() - 1);
-                    }
-                    if (!"<unknown ssid>".equalsIgnoreCase(raw) && !raw.isEmpty()) {
-                        return raw;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
-        return "Wi-Fi(需定位权限读名称)";
+            WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            return wifi == null ? null : wifiName(wifi.getConnectionInfo());
+        } catch (SecurityException ignored) {
+            return null;
+        }
     }
 
     private void registerSensors() {
@@ -424,11 +505,11 @@ public class GanluMonitorService extends Service {
         passiveListener = new LocationListener() {
             @Override
             public void onLocationChanged(Location loc) {
-                if (loc == null) return;
+                if (loc == null || activeFixListener != null) return;
                 long now = System.currentTimeMillis();
                 // Rate-limit passive piggyback to at most once every 30s
                 if (now - lastLocationSampleTs < 30_000L) return;
-                saveLocation(loc, "被动白嫖(零耗电)");
+                saveLocation(loc, "被动定位");
             }
 
             @Override public void onStatusChanged(String p, int s, Bundle e) {}
@@ -454,22 +535,23 @@ public class GanluMonitorService extends Service {
         long intervalMs = prefs.getLocationIntervalSec() * 1000L;
 
         if (!forceActive) {
+            if (activeFixListener != null) return;
             // 1. Piggyback already got a fresh fix recently
             if (now - lastLocationSampleTs < intervalMs - 10_000L) {
-                lastLocationStrategyNote = "本周期已通过被动通道白嫖到定位，跳过主动搜星";
+                lastLocationStrategyNote = "已有最近的定位";
                 notifyUiRefresh();
                 return;
             }
             // 2. Anchored on Wi-Fi -> zero GPS power
             if (prefs.isSkipOnWifi() && isOnWifi) {
-                lastLocationStrategyNote = "已锚定 Wi-Fi (" + currentWifiSsid + ")，零耗电跳过 GPS";
+                lastLocationStrategyNote = "已连接 Wi-Fi，已暂停主动定位";
                 notifyUiRefresh();
                 return;
             }
             // 3. Stillness gate via hardware step counter
             if (prefs.isSkipWhenStill() && !significantMotionSeen
                     && lastStepTotal >= 0 && Math.abs(lastStepTotal - stepSnapshotAtLastLoc) < 3f) {
-                lastLocationStrategyNote = "协处理器判定静止中，跳过本次搜星";
+                lastLocationStrategyNote = "静止中，已暂停主动定位";
                 notifyUiRefresh();
                 return;
             }
@@ -486,7 +568,7 @@ public class GanluMonitorService extends Service {
         // Grab best cached location immediately as fallback if recent (<90s)
         Location bestRecent = getRecentLastKnownLocation(90_000L);
         if (bestRecent != null && !"手动采样".equals(sourceTag)) {
-            saveLocation(bestRecent, "系统缓存复用(极低耗电)");
+            saveLocation(bestRecent, "最近定位");
             stepSnapshotAtLastLoc = lastStepTotal;
             significantMotionSeen = false;
             return;
@@ -495,9 +577,9 @@ public class GanluMonitorService extends Service {
         activeFixListener = new LocationListener() {
             @Override
             public void onLocationChanged(Location loc) {
-                if (loc == null) return;
+                if (loc == null || this != activeFixListener || (loc.getTime() > 0 && loc.getTime() <= lastFixTs)) return;
                 cancelActiveFix();
-                saveLocation(loc, sourceTag + "·" + loc.getProvider());
+                saveLocation(loc, sourceTag);
                 stepSnapshotAtLastLoc = lastStepTotal;
                 significantMotionSeen = false;
             }
@@ -522,10 +604,11 @@ public class GanluMonitorService extends Service {
         } catch (SecurityException ignored) {}
 
         if (requested) {
-            lastLocationStrategyNote = "正在拉取定位（5秒超时熔断保护中）…";
+            lastLocationStrategyNote = "正在定位…";
             handler.postDelayed(activeFixTimeoutRunnable, ACTIVE_FIX_TIMEOUT_MS);
         } else {
-            lastLocationStrategyNote = "系统定位开关未打开";
+            cancelActiveFix();
+            lastLocationStrategyNote = "请开启系统定位";
         }
         notifyUiRefresh();
     }
@@ -547,25 +630,38 @@ public class GanluMonitorService extends Service {
         for (String p : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER}) {
             try {
                 Location l = locationManager.getLastKnownLocation(p);
-                if (l != null && (now - l.getTime()) <= maxAgeMs) {
+                if (l != null && l.getTime() > lastFixTs && (now - l.getTime()) <= maxAgeMs) {
                     if (best == null || l.getAccuracy() < best.getAccuracy()) {
                         best = l;
                     }
                 }
-            } catch (Throwable ignored) {}
+            } catch (SecurityException denied) {
+                return null;
+            } catch (IllegalArgumentException unavailable) {
+                // 部分设备没有网络定位提供方，继续检查下一个来源。
+            }
         }
         return best;
     }
 
     private void saveLocation(Location loc, String sourceLabel) {
-        lastLocationSampleTs = System.currentTimeMillis();
+        long now = System.currentTimeMillis();
+        long fixTs = loc.getTime() > 0 && loc.getTime() <= now ? loc.getTime() : now;
+        if (fixTs <= lastFixTs) return;
+        lastFixTs = fixTs;
+        lastLocationSampleTs = now;
         String title = String.format(Locale.US, "%.5f, %.5f", loc.getLatitude(), loc.getLongitude());
         String detail = String.format(Locale.US, "%s · 精度 ±%.0fm · 速度 %.1fm/s",
                 sourceLabel, loc.getAccuracy(), loc.hasSpeed() ? loc.getSpeed() : 0f);
         latestLocationSummary = title + " (" + sourceLabel + ")";
         lastLocationStrategyNote = "最近采样成功: " + sourceLabel;
-        db.insertEvent(EventRecord.CAT_LOCATION, title, detail, loc.getLatitude(), loc.getLongitude(), null);
-        updateNotification();
+        Map<String, Object> fields = new HashMap<>();
+        fields.put("source", sourceLabel);
+        fields.put("provider", loc.getProvider());
+        if (loc.hasAccuracy()) fields.put("accuracy", loc.getAccuracy());
+        if (loc.hasSpeed()) fields.put("speed", loc.getSpeed());
+        db.insertAt(fixTs, EventRecord.CAT_LOCATION, title, detail, loc.getLatitude(), loc.getLongitude(),
+                new JSONObject(fields).toString());
         notifyUiRefresh();
     }
 
@@ -584,7 +680,6 @@ public class GanluMonitorService extends Service {
 
     private void record(String category, String title, String detail) {
         db.insertEvent(category, title, detail);
-        updateNotification();
         notifyUiRefresh();
     }
 
@@ -594,40 +689,32 @@ public class GanluMonitorService extends Service {
         sendBroadcast(i);
     }
 
-    private void updateNotification() {
-        int todayCount = db.getTotalCountForDay(0);
-        EventRecord last = db.getLatestEvent();
-        String sub = "今日已记录 " + todayCount + " 条";
-        if (last != null) {
-            sub += " · " + EventRecord.categoryLabel(last.category) + ": " + last.title;
-        }
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(NOTIF_ID, buildNotification(sub));
-        }
-    }
-
-    private Notification buildNotification(String contentText) {
+    private Notification buildNotification() {
         Intent openIntent = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("感录正在后台记录")
-                .setContentText(contentText)
-                .setSmallIcon(android.R.drawable.ic_menu_compass)
+        return new Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("足迹记录中")
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setShowWhen(false)
+                .setLocalOnly(true)
+                .setSmallIcon(com.qianxunslimg.ganlu.R.drawable.ic_status)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setContentIntent(pi);
-        return b.build();
+                .setContentIntent(pi)
+                .build();
     }
 
     private void createNotificationChannel() {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID, "感录后台传感器记录", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("保持低功耗传感器与事件时间轴在后台运行");
+                CHANNEL_ID, "后台记录", NotificationManager.IMPORTANCE_LOW);
+        ch.setDescription("仅显示记录状态，不提醒单条事件");
+        ch.setSound(null, null);
+        ch.enableVibration(false);
+        ch.enableLights(false);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }

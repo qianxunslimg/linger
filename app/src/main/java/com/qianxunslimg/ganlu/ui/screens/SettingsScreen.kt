@@ -2,13 +2,22 @@ package com.qianxunslimg.ganlu.ui.screens
 
 import android.content.Intent
 import android.os.Build
+import android.app.NotificationManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,10 +27,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.qianxunslimg.ganlu.data.EventDbHelper
 import com.qianxunslimg.ganlu.data.Prefs
+import com.qianxunslimg.ganlu.service.GanluMonitorService
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
+    theme: Prefs.ThemeMode,
+    onThemeChanged: (Prefs.ThemeMode) -> Unit,
     hasCorePerms: Boolean,
     hasBgLocPerm: Boolean,
     notifListenerEnabled: Boolean,
@@ -53,7 +65,7 @@ fun SettingsScreen(
                 title = { Text("设置与策略", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -69,20 +81,50 @@ fun SettingsScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            item {
+                SettingsGroup(title = "外观") { ThemeSelector(theme, onThemeChanged) }
+            }
             // 1. Permissions & Keep-Alive
             item {
                 SettingsGroup(title = "权限与后台保活") {
-                    PermSettingItem("基础权限（定位 / 蓝牙 / 通知 / 步数）", hasCorePerms, onRequestCorePerms)
+                    PermSettingItem("基础权限（定位 / 蓝牙 / 步数）", hasCorePerms, onRequestCorePerms)
                     if (Build.VERSION.SDK_INT >= 29) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         PermSettingItem("始终允许后台定位（锁屏轨迹）", hasBgLocPerm, onRequestBgLoc)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    PermSettingItem("通知使用权（防误划通知收录）", notifListenerEnabled) {
+                    PermSettingItem("通知使用权（收录历史通知）", notifListenerEnabled) {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PermSettingItem("忽略电池优化（防止系统后台休眠）", ignoringBatteryOpt, onRequestBatteryOpt)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            val manager = context.getSystemService(NotificationManager::class.java)
+                            val intent = if (manager?.getNotificationChannel(GanluMonitorService.CHANNEL_ID) == null ||
+                                !manager.areNotificationsEnabled()) {
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            } else {
+                                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_CHANNEL_ID, GanluMonitorService.CHANNEL_ID)
+                            }.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                            }
+                        }.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("后台记录通知", style = MaterialTheme.typography.bodyMedium)
+                            Text("在系统里调整提醒方式，不影响收录其他应用的通知",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "系统通知设置")
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SwitchSettingItem("从最近任务隐藏", "上滑多任务卡片时不显示感录，防止误划清理", excludeFromRecents) {
                         excludeFromRecents = it
@@ -96,7 +138,7 @@ fun SettingsScreen(
             item {
                 SettingsGroup(title = "低功耗定位策略") {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text("采样间隔（主动搜星强制 5 秒超时熔断）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("定位间隔 · 单次主动定位最多等待 5 秒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(10.dp))
                         val opts = listOf(30 to "30秒", 60 to "1分钟", 180 to "3分钟", 300 to "5分钟")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -115,12 +157,12 @@ fun SettingsScreen(
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SwitchSettingItem("Wi-Fi 锚定零耗电", "连上 Wi-Fi 时跳过主动 GPS 搜星", skipOnWifi) {
+                    SwitchSettingItem("连接 Wi-Fi 时省电", "连上 Wi-Fi 时跳过主动 GPS 搜星", skipOnWifi) {
                         skipOnWifi = it
                         prefs.isSkipOnWifi = it
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SwitchSettingItem("静止门控休眠", "计步器判定未移动时跳过本次定位", skipWhenStill) {
+                    SwitchSettingItem("静止时节省电量", "计步器判定未移动时跳过本次定位", skipWhenStill) {
                         skipWhenStill = it
                         prefs.isSkipWhenStill = it
                     }
@@ -286,5 +328,37 @@ private fun SwitchSettingItem(title: String, subtitle: String, checked: Boolean,
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun ThemeSelector(theme: Prefs.ThemeMode, onSelect: (Prefs.ThemeMode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().selectableGroup().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (mode in Prefs.ThemeMode.values()) {
+            val active = mode == theme
+            val shape = RoundedCornerShape(16.dp)
+            Column(Modifier.weight(1f).clip(shape)
+                .selectable(active, role = Role.RadioButton) { onSelect(mode) }
+                .background(if (active) colors.primaryContainer else colors.surfaceVariant)
+                .border(1.5.dp, if (active) colors.primary else Color.Transparent, shape)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                val icon = when (mode) {
+                    Prefs.ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                    Prefs.ThemeMode.LIGHT -> Icons.Rounded.LightMode
+                    Prefs.ThemeMode.DARK -> Icons.Rounded.DarkMode
+                }
+                val label = when (mode) {
+                    Prefs.ThemeMode.SYSTEM -> "跟随系统"
+                    Prefs.ThemeMode.LIGHT -> "浅色"
+                    Prefs.ThemeMode.DARK -> "深色"
+                }
+                val tint = if (active) colors.primary else colors.onSurfaceVariant
+                Icon(icon, null, Modifier.size(25.dp), tint = tint)
+                Spacer(Modifier.height(6.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, color = tint)
+            }
+        }
     }
 }

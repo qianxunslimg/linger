@@ -6,6 +6,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -13,21 +15,21 @@ import androidx.compose.ui.unit.sp
 
 // Soft minimalist light palette (clean high-contrast modern mobile aesthetic)
 private val GanluLightColors = lightColorScheme(
-    primary = Color(0xFF0F62FE),
+    primary = Color(0xFF105DE4),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE8F0FF),
     onPrimaryContainer = Color(0xFF0A3A99),
-    secondary = Color(0xFF10B981),
+    secondary = Color(0xFF008568),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFE6F7F1),
     onSecondaryContainer = Color(0xFF065F46),
-    tertiary = Color(0xFFF59E0B),
+    tertiary = Color(0xFFAA6014),
     background = Color(0xFFF4F6F9),
     onBackground = Color(0xFF111827),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF111827),
     surfaceVariant = Color(0xFFEDF1F7),
-    onSurfaceVariant = Color(0xFF6B7280),
+    onSurfaceVariant = Color(0xFF5F6B7F),
     outline = Color(0xFFE5E9F0),
     outlineVariant = Color(0xFFEEF1F6),
     error = Color(0xFFEF4444),
@@ -37,7 +39,7 @@ private val GanluLightColors = lightColorScheme(
 
 // Refined calm dark palette (automatically applied when system is in dark mode)
 private val GanluDarkColors = darkColorScheme(
-    primary = Color(0xFF5B9BFF),
+    primary = Color(0xFF80B0FF),
     onPrimary = Color(0xFF041736),
     primaryContainer = Color(0xFF172844),
     onPrimaryContainer = Color(0xFFD6E6FF),
@@ -72,14 +74,18 @@ private val GanluTypography = Typography(
     labelSmall = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium)
 )
 
+val LocalGanluDark = staticCompositionLocalOf { false }
+
 @Composable
 fun GanluTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) GanluDarkColors else GanluLightColors,
-        typography = GanluTypography,
-        content = content
-    )
+    CompositionLocalProvider(LocalGanluDark provides darkTheme) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) GanluDarkColors else GanluLightColors,
+            typography = GanluTypography,
+            content = content
+        )
+    }
 }

@@ -19,10 +19,25 @@ public class Prefs {
     private static final String KEY_AUTO_START_BOOT = "auto_start_boot";
     private static final String KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents";
 
+    public enum ThemeMode { SYSTEM, LIGHT, DARK }
+    private static final String KEY_THEME = "theme_mode";
+
     private final SharedPreferences sp;
 
     public Prefs(Context ctx) {
         this.sp = ctx.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+    }
+
+    public ThemeMode getThemeMode() {
+        try {
+            return ThemeMode.valueOf(sp.getString(KEY_THEME, ThemeMode.SYSTEM.name()));
+        } catch (IllegalArgumentException ignored) {
+            return ThemeMode.SYSTEM;
+        }
+    }
+
+    public void setThemeMode(ThemeMode mode) {
+        sp.edit().putString(KEY_THEME, mode.name()).apply();
     }
 
     public boolean isServiceEnabled() {
