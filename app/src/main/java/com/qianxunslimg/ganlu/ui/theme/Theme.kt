@@ -11,7 +11,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Soft minimalist light palette (OriginOS / Apple Health / Things 3 aesthetic)
+// Soft minimalist light palette (clean high-contrast modern mobile aesthetic)
 private val GanluLightColors = lightColorScheme(
     primary = Color(0xFF0F62FE),
     onPrimary = Color.White,

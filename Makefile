@@ -10,7 +10,7 @@ help:
 	@echo "  make builder-image  构建本地 Docker Android SDK + Gradle 8.7 镜像"
 	@echo "  make build          使用本地 Docker 编译 Jetpack Compose Release APK"
 	@echo "  make build-local    使用本机 Android SDK + Gradle 编译"
-	@echo "  make install-usb    通过 USB adb 安装到主手机（如 iQOO 13）"
+	@echo "  make install-usb    通过 USB adb 安装到 Android 手机"
 	@echo "  make install-lab    无线推送到备用实验机安装（仅用于联调）"
 	@echo "  make launch-usb     在 USB 连接的手机上启动感录"
 	@echo "  make launch-lab     在备用实验机上启动感录"

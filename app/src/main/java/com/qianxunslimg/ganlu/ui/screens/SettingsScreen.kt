@@ -80,7 +80,7 @@ fun SettingsScreen(
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    PermSettingItem("忽略电池优化（防止 OriginOS 杀后台）", ignoringBatteryOpt, onRequestBatteryOpt)
+                    PermSettingItem("忽略电池优化（防止系统后台休眠）", ignoringBatteryOpt, onRequestBatteryOpt)
                 }
             }
 
