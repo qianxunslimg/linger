@@ -144,8 +144,8 @@ public class GanluMonitorService extends Service {
         if (!isRunning) {
             isRunning = true;
             startAllProbes();
-            db.insertEvent(EventRecord.CAT_SYSTEM, "黑匣子服务已启动",
-                    "间隔 " + prefs.getLocationIntervalSec() + "s · 免Root低功耗模式");
+            db.insertEvent(EventRecord.CAT_SYSTEM, "后台记录已启动",
+                    "采样间隔 " + prefs.getLocationIntervalSec() + "s · 低功耗模式");
             updateNotification();
             notifyUiRefresh();
         }
@@ -613,7 +613,7 @@ public class GanluMonitorService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("感录 · 免Root黑匣子运行中")
+                .setContentTitle("感录正在后台记录")
                 .setContentText(contentText)
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .setOngoing(true)

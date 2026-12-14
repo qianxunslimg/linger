@@ -69,7 +69,7 @@ fun SettingsScreen(
         ) {
             // 1. Permissions & Keep-Alive
             item {
-                SettingsGroup(title = "免 Root 权限与后台保活") {
+                SettingsGroup(title = "权限与后台保活") {
                     PermSettingItem("基础权限（定位 / 蓝牙 / 通知 / 步数）", hasCorePerms, onRequestCorePerms)
                     if (Build.VERSION.SDK_INT >= 29) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
