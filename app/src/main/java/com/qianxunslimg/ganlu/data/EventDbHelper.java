@@ -119,6 +119,63 @@ public class EventDbHelper extends SQLiteOpenHelper {
         return list;
     }
 
+    public List<EventRecord> searchEvents(int dayOffset, String categoryFilter, String keyword, int limit) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return queryEventsForDay(dayOffset, categoryFilter, limit);
+        }
+        String kw = "%" + keyword.trim() + "%";
+        List<EventRecord> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        String selection;
+        String[] args;
+        if (categoryFilter == null || categoryFilter.isEmpty() || "ALL".equals(categoryFilter)) {
+            selection = "(title LIKE ? OR detail LIKE ?)";
+            args = new String[]{kw, kw};
+        } else {
+            selection = "category = ? AND (title LIKE ? OR detail LIKE ?)";
+            args = new String[]{categoryFilter, kw, kw};
+        }
+        try (Cursor c = db.query(TABLE_EVENTS, null, selection, args, null, null, "ts DESC",
+                limit > 0 ? String.valueOf(limit) : null)) {
+            while (c.moveToNext()) {
+                list.add(readRow(c));
+            }
+        }
+        return list;
+    }
+
+    public List<EventRecord> queryLocationsForDay(int dayOffset) {
+        long[] bounds = dayBounds(dayOffset);
+        List<EventRecord> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.query(TABLE_EVENTS, null,
+                "ts >= ? AND ts < ? AND category = ? AND lat IS NOT NULL AND lon IS NOT NULL",
+                new String[]{String.valueOf(bounds[0]), String.valueOf(bounds[1]), EventRecord.CAT_LOCATION},
+                null, null, "ts ASC", "500")) {
+            while (c.moveToNext()) {
+                list.add(readRow(c));
+            }
+        }
+        return list;
+    }
+
+    public int[] getHourlyCountsForDay(int dayOffset) {
+        long[] bounds = dayBounds(dayOffset);
+        int[] hours = new int[24];
+        SQLiteDatabase db = getReadableDatabase();
+        Calendar cal = Calendar.getInstance();
+        try (Cursor c = db.rawQuery(
+                "SELECT ts FROM " + TABLE_EVENTS + " WHERE ts >= ? AND ts < ?",
+                new String[]{String.valueOf(bounds[0]), String.valueOf(bounds[1])})) {
+            while (c.moveToNext()) {
+                cal.setTimeInMillis(c.getLong(0));
+                int h = cal.get(Calendar.HOUR_OF_DAY);
+                if (h >= 0 && h < 24) hours[h]++;
+            }
+        }
+        return hours;
+    }
+
     public EventRecord getLatestByCategory(String category) {
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.query(TABLE_EVENTS, null, "category = ?", new String[]{category},

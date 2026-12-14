@@ -1,5 +1,6 @@
 dist/
 build/
+.local/
 .gradle/
 local.properties
 *.iml
