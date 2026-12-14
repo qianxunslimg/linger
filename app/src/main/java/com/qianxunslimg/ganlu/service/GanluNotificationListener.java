@@ -12,9 +12,11 @@ import com.qianxunslimg.ganlu.data.EventDbHelper;
 import com.qianxunslimg.ganlu.data.EventRecord;
 import com.qianxunslimg.ganlu.data.Prefs;
 
+import org.json.JSONObject;
+
 /**
  * Clean non-root system notification archiver via standard NotificationListenerService.
- * Captures dismissed or fleeting notifications (including expanded bigText) locally in SQLite.
+ * Stores app label, package name (for real icon lookup & per-app mute), title, and full expanded text.
  */
 public class GanluNotificationListener extends NotificationListenerService {
     private static volatile String lastDedupeKey = "";
@@ -29,6 +31,7 @@ public class GanluNotificationListener extends NotificationListenerService {
 
         Prefs prefs = new Prefs(this);
         if (!prefs.isNotifArchiveEnabled()) return;
+        if (prefs.getIgnoredNotifPackages().contains(pkg)) return;
 
         Notification notif = sbn.getNotification();
         if (notif == null || notif.extras == null) return;
@@ -53,10 +56,18 @@ public class GanluNotificationListener extends NotificationListenerService {
         lastDedupeTs = now;
 
         String appLabel = resolveAppLabel(pkg);
-        String displayTitle = title.isEmpty() ? appLabel : (appLabel + " · " + title);
-        String detail = text.isEmpty() ? pkg : (text + "\n(" + pkg + ")");
+        String displayTitle = title.isEmpty() ? appLabel : title;
+        String detail = text;
 
-        EventDbHelper.getInstance(this).insertEvent(EventRecord.CAT_NOTIF, displayTitle, detail);
+        String extraJson = null;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("pkg", pkg);
+            obj.put("app", appLabel);
+            extraJson = obj.toString();
+        } catch (Throwable ignored) {}
+
+        EventDbHelper.getInstance(this).insertEvent(EventRecord.CAT_NOTIF, displayTitle, detail, null, null, extraJson);
 
         Intent i = new Intent(GanluMonitorService.ACTION_UI_REFRESH);
         i.setPackage(getPackageName());

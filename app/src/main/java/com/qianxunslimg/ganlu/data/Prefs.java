@@ -3,6 +3,9 @@ package com.qianxunslimg.ganlu.data;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public class Prefs {
     private static final String FILE = "ganlu_prefs";
 
@@ -11,6 +14,7 @@ public class Prefs {
     private static final String KEY_SKIP_ON_WIFI = "skip_on_wifi";
     private static final String KEY_SKIP_WHEN_STILL = "skip_when_still";
     private static final String KEY_NOTIF_ARCHIVE = "notif_archive_enabled";
+    private static final String KEY_IGNORED_NOTIF_PKGS = "ignored_notif_pkgs";
     private static final String KEY_BARO_DELTA_HPA = "baro_delta_hpa";
     private static final String KEY_AUTO_START_BOOT = "auto_start_boot";
 
@@ -58,6 +62,25 @@ public class Prefs {
 
     public void setNotifArchiveEnabled(boolean v) {
         sp.edit().putBoolean(KEY_NOTIF_ARCHIVE, v).apply();
+    }
+
+    public Set<String> getIgnoredNotifPackages() {
+        Set<String> raw = sp.getStringSet(KEY_IGNORED_NOTIF_PKGS, null);
+        return raw == null ? new HashSet<>() : new HashSet<>(raw);
+    }
+
+    public void addIgnoredNotifPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        Set<String> set = getIgnoredNotifPackages();
+        set.add(pkg);
+        sp.edit().putStringSet(KEY_IGNORED_NOTIF_PKGS, set).apply();
+    }
+
+    public void removeIgnoredNotifPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        Set<String> set = getIgnoredNotifPackages();
+        set.remove(pkg);
+        sp.edit().putStringSet(KEY_IGNORED_NOTIF_PKGS, set).apply();
     }
 
     public float getBarometerDeltaHpa() {

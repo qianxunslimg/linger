@@ -8,14 +8,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Generates a self-contained dark interactive Amap-tile trajectory map HTML for WebView.
- * Performs pure client-side WGS-84 -> GCJ-02 coordinate conversion and renders Amap tiles
- * in obsidian dark theme with glowing trajectory polyline + pan/zoom controls.
- * Zero API keys required, zero personal coordinates uploaded anywhere.
+ * Generates an adaptive light/dark interactive Amap-tile trajectory map HTML for WebView.
+ * Pure client-side WGS-84 -> GCJ-02 coordinate conversion, smooth pan & zoom, zero API key needed.
  */
 public class TrajectoryMapHtml {
 
-    public static String buildHtml(List<EventRecord> points) {
+    public static String buildHtml(List<EventRecord> points, boolean darkTheme) {
         StringBuilder ptsJson = new StringBuilder("[");
         SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.US);
         for (int i = 0; i < points.size(); i++) {
@@ -28,24 +26,33 @@ public class TrajectoryMapHtml {
         }
         ptsJson.append("]");
 
+        String bg = darkTheme ? "#12161E" : "#EEF2F7";
+        String tileFilter = darkTheme
+                ? "invert(92%) hue-rotate(180deg) brightness(86%) contrast(95%) saturate(70%)"
+                : "saturate(85%) contrast(98%)";
+        String btnBg = darkTheme ? "rgba(21,25,33,0.90)" : "rgba(255,255,255,0.92)";
+        String btnFg = darkTheme ? "#F3F4F6" : "#111827";
+        String btnBorder = darkTheme ? "rgba(255,255,255,0.10)" : "rgba(17,24,39,0.08)";
+        String lineColor = darkTheme ? "#5B9BFF" : "#0F62FE";
+        String lineGlow = darkTheme ? "rgba(91,155,255,0.28)" : "rgba(15,98,254,0.22)";
+        String dotStroke = darkTheme ? "#151921" : "#FFFFFF";
+
         return "<!DOCTYPE html><html><head><meta charset='utf-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
                 + "<style>"
                 + "*{margin:0;padding:0;box-sizing:border-box;}"
-                + "html,body{width:100%;height:100%;background:#0B0F15;overflow:hidden;font-family:-apple-system,sans-serif;}"
+                + "html,body{width:100%;height:100%;background:" + bg + ";overflow:hidden;font-family:-apple-system,sans-serif;}"
                 + "#wrap{position:relative;width:100%;height:100%;touch-action:none;}"
                 + "canvas{position:absolute;inset:0;width:100%;height:100%;}"
-                + "#tiles{filter:invert(92%) hue-rotate(180deg) brightness(88%) contrast(96%) saturate(75%);}"
-                + ".hud{position:absolute;top:10px;left:10px;background:rgba(10,14,20,0.78);color:#DCE6F2;"
-                + "font-size:11px;padding:5px 9px;border-radius:10px;border:1px solid rgba(255,255,255,0.08);backdrop-filter:blur(6px);}"
-                + ".zoom{position:absolute;right:10px;bottom:10px;display:flex;flex-direction:column;gap:6px;}"
-                + ".zoom button{width:30px;height:30px;border-radius:9px;border:1px solid rgba(255,255,255,0.12);"
-                + "background:rgba(12,17,24,0.86);color:#E6EDF3;font-size:16px;font-weight:600;}"
+                + "#tiles{filter:" + tileFilter + ";}"
+                + ".zoom{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:6px;}"
+                + ".zoom button{width:34px;height:34px;border-radius:12px;border:1px solid " + btnBorder + ";"
+                + "background:" + btnBg + ";color:" + btnFg + ";font-size:17px;font-weight:500;"
+                + "box-shadow:0 2px 8px rgba(0,0,0,0.10);}"
                 + "</style></head><body>"
                 + "<div id='wrap'>"
                 + "<canvas id='tiles'></canvas>"
                 + "<canvas id='overlay'></canvas>"
-                + "<div class='hud' id='hud'>高德暗黑底图 · GCJ-02 纠偏</div>"
                 + "<div class='zoom'><button onclick='adjZoom(1)'>+</button><button onclick='adjZoom(-1)'>−</button></div>"
                 + "</div>"
                 + "<script>"
@@ -74,17 +81,16 @@ public class TrajectoryMapHtml {
                 + "  const span=Math.max(maxLat-minLat,maxLon-minLon);"
                 + "  if(span>0.12)zoom=11;else if(span>0.05)zoom=12;else if(span>0.02)zoom=13;else if(span>0.008)zoom=14;else zoom=15;"
                 + "}"
-                + "document.getElementById('hud').textContent=PTS.length>0?('高德暗黑底图 · '+PTS.length+' 个坐标点'):'暂无定位点 · 采样后自动绘制轨迹';"
                 + "const tc=document.getElementById('tiles'),oc=document.getElementById('overlay');"
                 + "const tctx=tc.getContext('2d'),octx=oc.getContext('2d');"
                 + "const tileCache=new Map();"
                 + "function lonToX(lon,z){return(lon+180)/360*Math.pow(2,z)*256;}"
                 + "function latToY(lat,z){const r=lat*PI/180;return(1-Math.log(Math.tan(r)+1/Math.cos(r))/PI)/2*Math.pow(2,z)*256;}"
-                + "function resize(){const dpr=window.devicePixelRatio||1;const w=tc.clientWidth,h=tc.clientHeight;"
+                + "function resize(){const dpr=window.devicePixelRatio||1;const w=tc.clientWidth||window.innerWidth,h=tc.clientHeight||window.innerHeight;if(w<=0||h<=0)return;"
                 + "tc.width=oc.width=w*dpr;tc.height=oc.height=h*dpr;tctx.setTransform(dpr,0,0,dpr,0,0);octx.setTransform(dpr,0,0,dpr,0,0);draw();}"
                 + "function draw(){"
                 + "  const w=tc.clientWidth,h=tc.clientHeight;"
-                + "  tctx.fillStyle='#ECEFF4';tctx.fillRect(0,0,w,h);"
+                + "  tctx.fillStyle='#EEF2F7';tctx.fillRect(0,0,w,h);"
                 + "  const cx=lonToX(centerLon,zoom),cy=latToY(centerLat,zoom);"
                 + "  const x0=cx-w/2,y0=cy-h/2;"
                 + "  const tx0=Math.floor(x0/256),tx1=Math.floor((x0+w)/256);"
@@ -108,24 +114,24 @@ public class TrajectoryMapHtml {
                 + "  if(PTS.length>1){"
                 + "    octx.beginPath();"
                 + "    PTS.forEach((p,i)=>{const px=lonToX(p.lon,zoom)-x0,py=latToY(p.lat,zoom)-y0;if(i===0)octx.moveTo(px,py);else octx.lineTo(px,py);});"
-                + "    octx.strokeStyle='rgba(34,211,238,0.28)';octx.lineWidth=9;octx.lineCap='round';octx.lineJoin='round';octx.stroke();"
-                + "    octx.strokeStyle='#22D3EE';octx.lineWidth=3.2;octx.stroke();"
+                + "    octx.strokeStyle='" + lineGlow + "';octx.lineWidth=11;octx.lineCap='round';octx.lineJoin='round';octx.stroke();"
+                + "    octx.strokeStyle='" + lineColor + "';octx.lineWidth=4;octx.stroke();"
                 + "  }"
                 + "  PTS.forEach((p,i)=>{"
                 + "    const px=lonToX(p.lon,zoom)-x0,py=latToY(p.lat,zoom)-y0;"
                 + "    const isLast=i===PTS.length-1,isFirst=i===0;"
                 + "    if(isLast){"
-                + "      octx.beginPath();octx.arc(px,py,13,0,PI*2);octx.fillStyle='rgba(52,211,153,0.25)';octx.fill();"
-                + "      octx.beginPath();octx.arc(px,py,5.5,0,PI*2);octx.fillStyle='#34D399';octx.fill();"
-                + "      octx.lineWidth=2;octx.strokeStyle='#06080C';octx.stroke();"
+                + "      octx.beginPath();octx.arc(px,py,14,0,PI*2);octx.fillStyle='" + lineGlow + "';octx.fill();"
+                + "      octx.beginPath();octx.arc(px,py,6.5,0,PI*2);octx.fillStyle='" + lineColor + "';octx.fill();"
+                + "      octx.lineWidth=2.5;octx.strokeStyle='" + dotStroke + "';octx.stroke();"
                 + "    }else if(isFirst){"
-                + "      octx.beginPath();octx.arc(px,py,5,0,PI*2);octx.fillStyle='#22D3EE';octx.fill();"
-                + "    }else{"
-                + "      octx.beginPath();octx.arc(px,py,3,0,PI*2);octx.fillStyle='rgba(34,211,238,0.85)';octx.fill();"
+                + "      octx.beginPath();octx.arc(px,py,5,0,PI*2);octx.fillStyle='#10B981';octx.fill();"
+                + "      octx.lineWidth=2;octx.strokeStyle='" + dotStroke + "';octx.stroke();"
                 + "    }"
                 + "  });"
                 + "}"
                 + "function adjZoom(d){zoom=Math.max(4,Math.min(18,zoom+d));draw();}"
+                + "window.focusLatLon=function(lat,lon){const g=wgsToGcj(lat,lon);centerLat=g.lat;centerLon=g.lon;zoom=Math.max(zoom,16);draw();};"
                 + "let drag=null;"
                 + "const wrap=document.getElementById('wrap');"
                 + "wrap.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY,cx:lonToX(centerLon,zoom),cy:latToY(centerLat,zoom)};wrap.setPointerCapture(e.pointerId);});"
@@ -135,7 +141,8 @@ public class TrajectoryMapHtml {
                 + "  centerLon=nx/n*360-180;"
                 + "  const t=PI*(1-2*ny/n);centerLat=180/PI*Math.atan(0.5*(Math.exp(t)-Math.exp(-t)));draw();});"
                 + "wrap.addEventListener('pointerup',()=>{drag=null;});"
-                + "window.addEventListener('resize',resize);resize();"
+                + "if(typeof ResizeObserver!=='undefined'){new ResizeObserver(()=>resize()).observe(wrap);}"
+                + "window.addEventListener('resize',resize);resize();requestAnimationFrame(resize);setTimeout(resize,200);"
                 + "</script></body></html>";
     }
 }

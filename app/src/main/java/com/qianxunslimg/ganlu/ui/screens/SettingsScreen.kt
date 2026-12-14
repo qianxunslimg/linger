@@ -1,0 +1,282 @@
+package com.qianxunslimg.ganlu.ui.screens
+
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.qianxunslimg.ganlu.data.EventDbHelper
+import com.qianxunslimg.ganlu.data.Prefs
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    hasCorePerms: Boolean,
+    hasBgLocPerm: Boolean,
+    notifListenerEnabled: Boolean,
+    ignoringBatteryOpt: Boolean,
+    onRequestCorePerms: () -> Unit,
+    onRequestBgLoc: () -> Unit,
+    onRequestBatteryOpt: () -> Unit,
+    onDataCleared: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    val db = remember { EventDbHelper.getInstance(context) }
+
+    var intervalSec by remember { mutableIntStateOf(prefs.locationIntervalSec) }
+    var skipOnWifi by remember { mutableStateOf(prefs.isSkipOnWifi) }
+    var skipWhenStill by remember { mutableStateOf(prefs.isSkipWhenStill) }
+    var autoStartBoot by remember { mutableStateOf(prefs.isAutoStartOnBoot) }
+    var notifArchive by remember { mutableStateOf(prefs.isNotifArchiveEnabled) }
+    var ignoredPkgs by remember { mutableStateOf(prefs.ignoredNotifPackages.toList().sorted()) }
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text("设置与策略", style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Rounded.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // 1. Permissions & Keep-Alive
+            item {
+                SettingsGroup(title = "免 Root 权限与后台保活") {
+                    PermSettingItem("基础权限（定位 / 蓝牙 / 通知 / 步数）", hasCorePerms, onRequestCorePerms)
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        PermSettingItem("始终允许后台定位（锁屏轨迹）", hasBgLocPerm, onRequestBgLoc)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    PermSettingItem("通知使用权（防误划通知收录）", notifListenerEnabled) {
+                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    PermSettingItem("忽略电池优化（防止 OriginOS 杀后台）", ignoringBatteryOpt, onRequestBatteryOpt)
+                }
+            }
+
+            // 2. Low-Power Location Strategy
+            item {
+                SettingsGroup(title = "低功耗定位策略") {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("采样间隔（主动搜星强制 5 秒超时熔断）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        val opts = listOf(30 to "30秒", 60 to "1分钟", 180 to "3分钟", 300 to "5分钟")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            opts.forEach { (sec, lbl) ->
+                                FilterChip(
+                                    selected = intervalSec == sec,
+                                    onClick = {
+                                        intervalSec = sec
+                                        prefs.locationIntervalSec = sec
+                                    },
+                                    label = { Text(lbl) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingItem("Wi-Fi 锚定零耗电", "连上 Wi-Fi 时跳过主动 GPS 搜星", skipOnWifi) {
+                        skipOnWifi = it
+                        prefs.isSkipOnWifi = it
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingItem("静止门控休眠", "计步器判定未移动时跳过本次定位", skipWhenStill) {
+                        skipWhenStill = it
+                        prefs.isSkipWhenStill = it
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingItem("开机自动恢复记录", "重启手机后自动恢复后台服务", autoStartBoot) {
+                        autoStartBoot = it
+                        prefs.isAutoStartOnBoot = it
+                    }
+                }
+            }
+
+            // 3. Notification Archive & Ignore List
+            item {
+                SettingsGroup(title = "通知收录设置") {
+                    SwitchSettingItem("开启通知历史收录", "自动归档所有普通通知，过滤常驻进度条", notifArchive) {
+                        notifArchive = it
+                        prefs.isNotifArchiveEnabled = it
+                    }
+                    if (ignoredPkgs.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text("已屏蔽的 App（点击恢复收录）", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ignoredPkgs.forEach { pkg ->
+                                    InputChip(
+                                        selected = false,
+                                        onClick = {
+                                            prefs.removeIgnoredNotifPackage(pkg)
+                                            ignoredPkgs = prefs.ignoredNotifPackages.toList().sorted()
+                                        },
+                                        label = { Text(pkg) },
+                                        trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Local Data Export & Clear
+            item {
+                SettingsGroup(title = "本地离线数据（共 ${db.totalCountAll} 条）") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                try {
+                                    val f = db.exportDayToJson(context, 0)
+                                    Toast.makeText(context, "已导出至 ${f.absolutePath}", Toast.LENGTH_LONG).show()
+                                } catch (e: Throwable) {
+                                    Toast.makeText(context, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("导出今日 JSON 数据", style = MaterialTheme.typography.bodyLarge)
+                            Text("100% 存储在手机本地，绝不上传个人轨迹与通知", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showClearDialog = true }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(12.dp))
+                        Text("清空全部本地记录", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text("清空全部本地记录？") },
+            text = { Text("所有足迹坐标、历史通知与蓝牙连接记录将被永久删除。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    db.clearAll()
+                    showClearDialog = false
+                    Toast.makeText(context, "已清空本地数据库", Toast.LENGTH_SHORT).show()
+                    onDataCleared()
+                }) {
+                    Text("清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(content = content)
+        }
+    }
+}
+
+@Composable
+private fun PermSettingItem(label: String, granted: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = if (granted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer
+        ) {
+            Text(
+                text = if (granted) "已就绪" else "去开启",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (granted) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwitchSettingItem(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
