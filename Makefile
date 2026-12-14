@@ -1,0 +1,43 @@
+BUILDER_IMAGE ?= ganlu-android-builder:latest
+APK           ?= dist/ganlu.apk
+LAB_SSH       ?= phone-root
+
+.PHONY: help builder-image build build-local install-usb install-lab launch-usb launch-lab clean
+
+help:
+	@echo "感录 (ganlu) 构建与调试命令:"
+	@echo "  make builder-image  构建本地 Docker Android SDK 编译镜像（首次使用）"
+	@echo "  make build          使用本地 Docker 编译并签名 dist/ganlu.apk"
+	@echo "  make build-local    使用本机 ANDROID_HOME 直接编译 dist/ganlu.apk"
+	@echo "  make install-usb    通过 USB adb 安装到主手机（如 iQOO 13）"
+	@echo "  make install-lab    无线推送到备用实验机（phone-lab）安装，仅用于联调"
+	@echo "  make launch-usb     在 USB 连接的手机上启动感录"
+	@echo "  make launch-lab     在备用实验机上启动感录"
+	@echo "  make clean          清理构建产物"
+
+builder-image:
+	docker build -t $(BUILDER_IMAGE) -f docker/Dockerfile.android-builder .
+
+build:
+	@docker image inspect $(BUILDER_IMAGE) >/dev/null 2>&1 || $(MAKE) builder-image
+	docker run --rm -u $$(id -u):$$(id -g) -v "$$(pwd)":/workspace -w /workspace $(BUILDER_IMAGE) bash scripts/build-apk.sh
+
+build-local:
+	bash scripts/build-apk.sh
+
+install-usb:
+	adb install -r "$(APK)"
+
+launch-usb:
+	adb shell am start -n com.qianxunslimg.ganlu/.MainActivity
+
+install-lab:
+	@test -f "$(APK)" || (echo "请先运行 make build 生成 $(APK)" && exit 1)
+	scp "$(APK)" $(LAB_SSH):/mnt/sdcard/Download/.ganlu-test.apk
+	ssh $(LAB_SSH) 'nsenter -t 1 -m -- /system/bin/sh -c "cp /sdcard/Download/.ganlu-test.apk /data/local/tmp/.ganlu-test.apk && pm install -r /data/local/tmp/.ganlu-test.apk && rm -f /data/local/tmp/.ganlu-test.apk /sdcard/Download/.ganlu-test.apk"'
+
+launch-lab:
+	ssh $(LAB_SSH) 'nsenter -t 1 -m -- /system/bin/sh -c "am start -n com.qianxunslimg.ganlu/.MainActivity"'
+
+clean:
+	rm -rf build dist
