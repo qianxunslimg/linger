@@ -1,6 +1,7 @@
 package com.qianxunslimg.ganlu
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -30,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.qianxunslimg.ganlu.data.Prefs
 import com.qianxunslimg.ganlu.service.GanluMonitorService
 import com.qianxunslimg.ganlu.service.GanluNotificationListener
 import com.qianxunslimg.ganlu.ui.screens.DeviceScreen
@@ -50,6 +52,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyExcludeFromRecents(Prefs(this).isExcludeFromRecents)
 
         setContent {
             GanluTheme {
@@ -64,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     onRequestCorePerms = { requestCorePermissions() },
                     onRequestBgLoc = { requestBackgroundLocation() },
                     onRequestBatteryOpt = { requestIgnoreBatteryOptimization() },
+                    onExcludeFromRecentsChanged = { applyExcludeFromRecents(it) },
                     onRefresh = { refreshTick.intValue++ }
                 )
             }
@@ -72,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyExcludeFromRecents(Prefs(this).isExcludeFromRecents)
         registerUiReceiver()
         refreshTick.intValue++
     }
@@ -168,6 +173,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun applyExcludeFromRecents(exclude: Boolean) {
+        try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            am.appTasks.forEach { task ->
+                task.setExcludeFromRecents(exclude)
+            }
+        } catch (_: Throwable) {}
+    }
+
     private fun registerUiReceiver() {
         if (uiRefreshReceiver != null) return
         uiRefreshReceiver = object : BroadcastReceiver() {
@@ -206,6 +220,7 @@ private fun GanluRootApp(
     onRequestCorePerms: () -> Unit,
     onRequestBgLoc: () -> Unit,
     onRequestBatteryOpt: () -> Unit,
+    onExcludeFromRecentsChanged: (Boolean) -> Unit,
     onRefresh: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -221,6 +236,7 @@ private fun GanluRootApp(
             onRequestCorePerms = onRequestCorePerms,
             onRequestBgLoc = onRequestBgLoc,
             onRequestBatteryOpt = onRequestBatteryOpt,
+            onExcludeFromRecentsChanged = onExcludeFromRecentsChanged,
             onDataCleared = onRefresh,
             onBack = { showSettings = false }
         )

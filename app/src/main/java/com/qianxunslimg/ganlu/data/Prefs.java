@@ -17,6 +17,7 @@ public class Prefs {
     private static final String KEY_IGNORED_NOTIF_PKGS = "ignored_notif_pkgs";
     private static final String KEY_BARO_DELTA_HPA = "baro_delta_hpa";
     private static final String KEY_AUTO_START_BOOT = "auto_start_boot";
+    private static final String KEY_EXCLUDE_FROM_RECENTS = "exclude_from_recents";
 
     private final SharedPreferences sp;
 
@@ -97,5 +98,13 @@ public class Prefs {
 
     public void setAutoStartOnBoot(boolean v) {
         sp.edit().putBoolean(KEY_AUTO_START_BOOT, v).apply();
+    }
+
+    public boolean isExcludeFromRecents() {
+        return sp.getBoolean(KEY_EXCLUDE_FROM_RECENTS, false);
+    }
+
+    public void setExcludeFromRecents(boolean v) {
+        sp.edit().putBoolean(KEY_EXCLUDE_FROM_RECENTS, v).apply();
     }
 }

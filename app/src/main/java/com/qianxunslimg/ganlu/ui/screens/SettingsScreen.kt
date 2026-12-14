@@ -29,6 +29,7 @@ fun SettingsScreen(
     onRequestCorePerms: () -> Unit,
     onRequestBgLoc: () -> Unit,
     onRequestBatteryOpt: () -> Unit,
+    onExcludeFromRecentsChanged: (Boolean) -> Unit,
     onDataCleared: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -40,6 +41,7 @@ fun SettingsScreen(
     var skipOnWifi by remember { mutableStateOf(prefs.isSkipOnWifi) }
     var skipWhenStill by remember { mutableStateOf(prefs.isSkipWhenStill) }
     var autoStartBoot by remember { mutableStateOf(prefs.isAutoStartOnBoot) }
+    var excludeFromRecents by remember { mutableStateOf(prefs.isExcludeFromRecents) }
     var notifArchive by remember { mutableStateOf(prefs.isNotifArchiveEnabled) }
     var ignoredPkgs by remember { mutableStateOf(prefs.ignoredNotifPackages.toList().sorted()) }
     var showClearDialog by remember { mutableStateOf(false) }
@@ -81,6 +83,12 @@ fun SettingsScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PermSettingItem("忽略电池优化（防止系统后台休眠）", ignoringBatteryOpt, onRequestBatteryOpt)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchSettingItem("从最近任务隐藏", "上滑多任务卡片时不显示感录，防止误划清理", excludeFromRecents) {
+                        excludeFromRecents = it
+                        prefs.isExcludeFromRecents = it
+                        onExcludeFromRecentsChanged(it)
+                    }
                 }
             }
 
