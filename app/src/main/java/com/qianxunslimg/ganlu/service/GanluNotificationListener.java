@@ -60,6 +60,23 @@ public class GanluNotificationListener extends NotificationListenerService {
         } catch (Throwable ignored) {}
     }
 
+    public static void forceRebind(Context ctx) {
+        if (ctx == null) return;
+        try {
+            Context app = ctx.getApplicationContext();
+            if (app == null) app = ctx;
+            ComponentName cn = new ComponentName(app, GanluNotificationListener.class);
+            PackageManager pm = app.getPackageManager();
+            pm.setComponentEnabledSetting(cn,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP);
+            pm.setComponentEnabledSetting(cn,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) {}
+        requestRebindSafe(ctx);
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null || sbn.getPackageName() == null) return;

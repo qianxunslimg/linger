@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
                     onRequestBgLoc = { requestBackgroundLocation() },
                     onRequestBatteryOpt = { requestIgnoreBatteryOptimization() },
                     onRebindNotifListener = {
-                        GanluNotificationListener.requestRebindSafe(this)
+                        GanluNotificationListener.forceRebind(this)
                         window.decorView.postDelayed({ refreshTick.intValue++ }, 600L)
                     },
                     onExcludeFromRecentsChanged = { applyExcludeFromRecents(it) },

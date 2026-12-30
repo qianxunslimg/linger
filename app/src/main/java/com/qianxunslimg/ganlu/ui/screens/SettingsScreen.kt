@@ -2,7 +2,6 @@ package com.qianxunslimg.ganlu.ui.screens
 
 import android.content.Intent
 import android.os.Build
-import android.app.NotificationManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -109,17 +108,12 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         Modifier.fillMaxWidth().clickable {
-                            val manager = context.getSystemService(NotificationManager::class.java)
-                            val intent = if (manager?.getNotificationChannel(GanluMonitorService.CHANNEL_ID) == null ||
-                                !manager.areNotificationsEnabled()) {
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            } else {
-                                Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_CHANNEL_ID, GanluMonitorService.CHANNEL_ID)
-                            }.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, GanluMonitorService.CHANNEL_ID)
                             try {
                                 context.startActivity(intent)
-                            } catch (_: android.content.ActivityNotFoundException) {
+                            } catch (_: Throwable) {
                                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                             }
@@ -127,8 +121,8 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("后台记录通知", style = MaterialTheme.typography.bodyMedium)
-                            Text("在系统里调整提醒方式，不影响收录其他应用的通知",
+                            Text("隐藏后台常驻通知", style = MaterialTheme.typography.bodyMedium)
+                            Text("关闭「后台记录」通知渠道即可彻底消除通知栏卡片，不影响后台运行",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = "系统通知设置")

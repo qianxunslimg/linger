@@ -62,7 +62,8 @@ public class GanluMonitorService extends Service {
     public static final String ACTION_SAMPLE_NOW = "com.qianxunslimg.ganlu.action.SAMPLE_NOW";
     public static final String ACTION_UI_REFRESH = "com.qianxunslimg.ganlu.action.UI_REFRESH";
 
-    public static final String CHANNEL_ID = "ganlu_monitor_channel";
+    private static final String OLD_CHANNEL_ID = "ganlu_monitor_channel";
+    public static final String CHANNEL_ID = "ganlu_monitor_silent";
     private static final int NOTIF_ID = 1001;
     private static final long ACTIVE_FIX_TIMEOUT_MS = 5000L;
 
@@ -690,6 +691,7 @@ public class GanluMonitorService extends Service {
         sendBroadcast(i);
     }
 
+    @SuppressWarnings("deprecation")
     private Notification buildNotification() {
         Intent openIntent = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 0, openIntent,
@@ -701,6 +703,8 @@ public class GanluMonitorService extends Service {
                 .setShowWhen(false)
                 .setLocalOnly(true)
                 .setSmallIcon(com.qianxunslimg.ganlu.R.drawable.ic_status)
+                .setColor(0xFF126AF3)
+                .setPriority(Notification.PRIORITY_MIN)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(pi)
@@ -710,9 +714,13 @@ public class GanluMonitorService extends Service {
     private void createNotificationChannel() {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
+        // 旧渠道可能被系统缓存为 IMPORTANCE_LOW，删掉后重建为最低优先级。
+        try {
+            nm.deleteNotificationChannel(OLD_CHANNEL_ID);
+        } catch (Throwable ignored) {}
         NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID, "后台记录", NotificationManager.IMPORTANCE_LOW);
-        ch.setDescription("仅显示记录状态，不提醒单条事件");
+                CHANNEL_ID, "后台记录（可关闭）", NotificationManager.IMPORTANCE_MIN);
+        ch.setDescription("静默显示后台记录状态，不提醒单条事件");
         ch.setSound(null, null);
         ch.enableVibration(false);
         ch.enableLights(false);
