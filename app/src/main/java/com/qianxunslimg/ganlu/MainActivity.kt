@@ -81,12 +81,17 @@ class MainActivity : ComponentActivity() {
                     hasCorePerms = hasCorePermissions(),
                     hasBgLocPerm = hasBackgroundLocationPermission(),
                     notifListenerEnabled = isNotificationListenerEnabled(),
+                    notifListenerConnected = GanluNotificationListener.isConnected,
                     ignoringBatteryOpt = isIgnoringBatteryOptimizations(),
                     onToggleService = { toggleMonitorService() },
                     onSampleNow = { triggerSampleNow() },
                     onRequestCorePerms = { requestCorePermissions() },
                     onRequestBgLoc = { requestBackgroundLocation() },
                     onRequestBatteryOpt = { requestIgnoreBatteryOptimization() },
+                    onRebindNotifListener = {
+                        GanluNotificationListener.requestRebindSafe(this)
+                        window.decorView.postDelayed({ refreshTick.intValue++ }, 600L)
+                    },
                     onExcludeFromRecentsChanged = { applyExcludeFromRecents(it) },
                     onRefresh = { refreshTick.intValue++ }
                 )
@@ -97,6 +102,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyExcludeFromRecents(Prefs(this).isExcludeFromRecents)
+        if (isNotificationListenerEnabled() && !GanluNotificationListener.isConnected) {
+            GanluNotificationListener.requestRebindSafe(this)
+        }
         registerUiReceiver()
         refreshTick.intValue++
     }
@@ -238,12 +246,14 @@ private fun GanluRootApp(
     hasCorePerms: Boolean,
     hasBgLocPerm: Boolean,
     notifListenerEnabled: Boolean,
+    notifListenerConnected: Boolean,
     ignoringBatteryOpt: Boolean,
     onToggleService: () -> Unit,
     onSampleNow: () -> Unit,
     onRequestCorePerms: () -> Unit,
     onRequestBgLoc: () -> Unit,
     onRequestBatteryOpt: () -> Unit,
+    onRebindNotifListener: () -> Unit,
     onExcludeFromRecentsChanged: (Boolean) -> Unit,
     onRefresh: () -> Unit
 ) {
@@ -273,6 +283,7 @@ private fun GanluRootApp(
             hasCorePerms = hasCorePerms,
             hasBgLocPerm = hasBgLocPerm,
             notifListenerEnabled = notifListenerEnabled,
+            notifListenerConnected = notifListenerConnected,
             ignoringBatteryOpt = ignoringBatteryOpt,
             onRequestCorePerms = onRequestCorePerms,
             onRequestBgLoc = onRequestBgLoc,
@@ -380,7 +391,8 @@ private fun GanluRootApp(
             screens.SaveableStateProvider(selectedTab) {
                 when (selectedTab) {
                     0 -> FootprintsScreen(day, today, selectDay, track, { track = it }, now, onSampleNow)
-                    1 -> NotificationsScreen(day, today, selectDay, refreshTick, notifListenerEnabled, onRefresh)
+                    1 -> NotificationsScreen(day, today, selectDay, refreshTick, notifListenerEnabled,
+                        notifListenerConnected, onRebindNotifListener, onRefresh)
                     2 -> DeviceScreen(refreshTick, today, now) {
                         screens.removeState(0)
                         selectDay(today)

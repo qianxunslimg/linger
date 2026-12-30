@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qianxunslimg.ganlu.data.EventDbHelper
+import com.qianxunslimg.ganlu.data.EventRecord
 import com.qianxunslimg.ganlu.data.Prefs
 import com.qianxunslimg.ganlu.domain.*
 import kotlinx.coroutines.Dispatchers
@@ -53,7 +54,8 @@ private val NotifItem.identity get() = pkg.ifBlank { appName }
 @Composable
 fun NotificationsScreen(
     day: LocalDate, today: LocalDate, selectDay: (LocalDate) -> Unit, refreshTick: Int,
-    notifListenerEnabled: Boolean, onMuteChanged: () -> Unit
+    notifListenerEnabled: Boolean, notifListenerConnected: Boolean,
+    onRebindNotifListener: () -> Unit, onMuteChanged: () -> Unit
 ) {
     val context = LocalContext.current
     val db = remember { EventDbHelper.getInstance(context) }
@@ -63,22 +65,34 @@ fun NotificationsScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var allDays by rememberSaveable { mutableStateOf(true) }
+    var showAllHistory by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableIntStateOf(0) }
     var selectedHour by key(day) { rememberSaveable { mutableStateOf<Int?>(null) } }
     var app by key(day) { rememberSaveable { mutableStateOf<String?>(null) } }
     var opened by remember { mutableStateOf<NotifItem?>(null) }
-    val global = query.isNotBlank() && allDays
+    val searchGlobal = query.isNotBlank() && (allDays || showAllHistory)
+    val global = showAllHistory || searchGlobal
     val focus = LocalFocusManager.current
     var limit by remember(query) { mutableIntStateOf(500) }
-    val records by produceState<List<NotifItem>?>(null, day, refreshTick, query, global, limit) {
+    val records by produceState<List<NotifItem>?>(null, day, refreshTick, query, global, limit, showAllHistory) {
         if (query.isNotBlank()) delay(160)
         val keyword = query.trim()
         value = withContext(Dispatchers.IO) {
-            val (start, end) = DayTimeline.bounds(day)
-            TimelineAggregator.parseNotifications(db.notifications(start, end, keyword, global, limit + 1))
+            val raw = when {
+                keyword.isNotEmpty() -> {
+                    val (start, end) = DayTimeline.bounds(day)
+                    db.notifications(start, end, keyword, searchGlobal, limit + 1)
+                }
+                showAllHistory -> db.queryRecentByCategory(EventRecord.CAT_NOTIF, 300)
+                else -> {
+                    val (start, end) = DayTimeline.bounds(day)
+                    db.notifications(start, end, "", false, limit + 1)
+                }
+            }
+            TimelineAggregator.parseNotifications(raw)
         }
     }
-    val hasMore = global && records.orEmpty().size > limit
+    val hasMore = query.isNotBlank() && global && records.orEmpty().size > limit
     val source = remember(records, hasMore) { if (hasMore) records.orEmpty().take(limit) else records.orEmpty() }
     val filtered = remember(source, mode, app) {
         source.filter { (app == null || it.identity == app) && (mode != 2 || it.otpCode != null) }
@@ -112,11 +126,37 @@ fun NotificationsScreen(
     }
     Column(Modifier.fillMaxSize()) {
         if (!searching) {
-            DayBar(day, today, { selectDay(it); top() }) {
-                if (day < today) TextButton(onClick = { selectDay(today); top() }) { Text("今天") }
-                IconButton(onClick = { searching = true; selectedHour = null; top() }) {
-                    Icon(Icons.Rounded.Search, "搜索通知")
+            if (showAllHistory) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("全部历史", style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp))
+                    IconButton(onClick = { searching = true; selectedHour = null; top() }) {
+                        Icon(Icons.Rounded.Search, "搜索通知")
+                    }
                 }
+            } else {
+                DayBar(day, today, { selectDay(it); top() }) {
+                    if (day < today) TextButton(onClick = { selectDay(today); top() }) { Text("今天") }
+                    IconButton(onClick = { searching = true; selectedHour = null; top() }) {
+                        Icon(Icons.Rounded.Search, "搜索通知")
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(selected = !showAllHistory, onClick = {
+                    showAllHistory = false
+                    selectDay(today)
+                    selectedHour = null
+                    top()
+                }, label = { Text("今日") })
+                FilterChip(selected = showAllHistory, onClick = {
+                    showAllHistory = true
+                    selectedHour = null
+                    top()
+                }, label = { Text("全部历史") })
             }
         } else {
             val request = remember { FocusRequester() }
@@ -136,11 +176,42 @@ fun NotificationsScreen(
                 TextButton(onClick = ::closeSearch) { Text("取消") }
             }
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilterChip(selected = allDays, onClick = { allDays = true; top() }, label = { Text("全部日期") })
-                FilterChip(selected = !allDays, onClick = { allDays = false; top() }, label = { Text(dayText(day, today)) })
+                FilterChip(selected = allDays || showAllHistory,
+                    onClick = { allDays = true; showAllHistory = false; top() }, label = { Text("全部日期") })
+                FilterChip(selected = !allDays && !showAllHistory,
+                    onClick = { allDays = false; showAllHistory = false; top() }, label = { Text(dayText(day, today)) })
             }
         }
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+            if (notifListenerEnabled && !notifListenerConnected) item(key = "listener-disconnected") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Warning, null, Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onErrorContainer)
+                            Spacer(Modifier.width(8.dp))
+                            Text("通知监听连接已断开", style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text("系统可能回收了监听服务，点击重连或在系统设置中关闭再重开一次",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                        Spacer(Modifier.height(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            FilledTonalButton(onClick = onRebindNotifListener) { Text("尝试重连") }
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(onClick = {
+                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            }) { Text("系统设置") }
+                        }
+                    }
+                }
+            }
             if (!notifListenerEnabled || !prefs.isNotifArchiveEnabled) item {
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -196,6 +267,7 @@ fun NotificationsScreen(
                         query.isNotBlank() -> "没找到匹配的通知"
                         selectedHour != null -> "这一小时很安静"
                         mode == 2 -> "这一天没有识别到验证码"
+                        showAllHistory -> "还没有收录通知"
                         else -> "这一天没有收录通知"
                     }, when {
                         selectedHour != null -> "左右滑动上方的时间图，看看其他时段。"

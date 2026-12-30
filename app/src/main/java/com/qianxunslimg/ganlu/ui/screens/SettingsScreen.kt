@@ -37,6 +37,7 @@ fun SettingsScreen(
     hasCorePerms: Boolean,
     hasBgLocPerm: Boolean,
     notifListenerEnabled: Boolean,
+    notifListenerConnected: Boolean,
     ignoringBatteryOpt: Boolean,
     onRequestCorePerms: () -> Unit,
     onRequestBgLoc: () -> Unit,
@@ -93,9 +94,16 @@ fun SettingsScreen(
                         PermSettingItem("始终允许后台定位（锁屏轨迹）", hasBgLocPerm, onRequestBgLoc)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    PermSettingItem("通知使用权（收录历史通知）", notifListenerEnabled) {
-                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    }
+                    PermSettingItem(
+                        "通知使用权（收录历史通知）",
+                        notifListenerEnabled,
+                        onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
+                        statusText = when {
+                            !notifListenerEnabled -> "去开启"
+                            notifListenerConnected -> "运行中"
+                            else -> "需重连"
+                        }
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     PermSettingItem("忽略电池优化（防止系统后台休眠）", ignoringBatteryOpt, onRequestBatteryOpt)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -289,7 +297,18 @@ private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-private fun PermSettingItem(label: String, granted: Boolean, onClick: () -> Unit) {
+private fun PermSettingItem(label: String, granted: Boolean, onClick: () -> Unit, statusText: String? = null) {
+    val warning = statusText == "需重连"
+    val container = when {
+        warning -> MaterialTheme.colorScheme.errorContainer
+        granted -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val content = when {
+        warning -> MaterialTheme.colorScheme.onErrorContainer
+        granted -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -301,12 +320,12 @@ private fun PermSettingItem(label: String, granted: Boolean, onClick: () -> Unit
         Spacer(Modifier.width(8.dp))
         Surface(
             shape = RoundedCornerShape(50),
-            color = if (granted) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer
+            color = container
         ) {
             Text(
-                text = if (granted) "已就绪" else "去开启",
+                text = statusText ?: if (granted) "已就绪" else "去开启",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (granted) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                color = content,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
         }

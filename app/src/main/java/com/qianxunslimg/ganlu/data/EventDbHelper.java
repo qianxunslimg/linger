@@ -124,6 +124,23 @@ public class EventDbHelper extends SQLiteOpenHelper {
         return list;
     }
 
+    public List<EventRecord> queryRecentByCategory(String category, int limit) {
+        List<EventRecord> list = new ArrayList<>();
+        String selection = null;
+        String[] args = null;
+        if (category != null && !category.isEmpty() && !"ALL".equals(category)) {
+            selection = "category = ?";
+            args = new String[]{category};
+        }
+        try (Cursor c = getReadableDatabase().query(TABLE_EVENTS, null, selection, args,
+                null, null, "ts DESC, id DESC", limit > 0 ? String.valueOf(limit) : null)) {
+            while (c.moveToNext()) {
+                list.add(readRow(c));
+            }
+        }
+        return list;
+    }
+
     public List<EventRecord> notifications(long start, long end, String keyword, boolean allDays, int limit) {
         // instr 按字面匹配，避免用户输入的 % 和 _ 变成 LIKE 通配符。
         String where = "category = 'NOTIF'";

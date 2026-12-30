@@ -185,6 +185,7 @@ public class GanluMonitorService extends Service {
     }
 
     private void startAllProbes() {
+        GanluNotificationListener.requestRebindSafe(this);
         registerSystemBroadcasts();
         snapshotBluetooth();
         registerWifiCallback();
