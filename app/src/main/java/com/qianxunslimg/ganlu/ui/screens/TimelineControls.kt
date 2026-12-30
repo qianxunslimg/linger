@@ -89,19 +89,28 @@ internal fun DayBar(day: LocalDate, today: LocalDate, select: (LocalDate) -> Uni
 
 @Composable
 internal fun ChoiceBar(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
-        .background(MaterialTheme.colorScheme.outlineVariant).padding(4.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface)
+            .padding(3.dp)
+    ) {
         labels.forEachIndexed { index, label ->
             val active = index == selected
             Box(
-                Modifier.weight(1f).heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (active) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent)
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(11.dp))
+                    .background(if (active) colors.surfaceVariant else androidx.compose.ui.graphics.Color.Transparent)
                     .semantics { this.selected = active; role = Role.Tab }
                     .clickable { onSelect(index) }.padding(vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1,
-                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    color = if (active) colors.onSurface else colors.onSurfaceVariant
+                )
             }
         }
     }

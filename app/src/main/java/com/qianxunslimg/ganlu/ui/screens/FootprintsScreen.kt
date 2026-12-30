@@ -59,11 +59,19 @@ fun FootprintsScreen(
     Column(Modifier.fillMaxSize()) {
         DayBar(day, today, ::changeDay) {
             if (day == today) {
-                FilledTonalButton(onClick = onSampleNow, colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.primary), contentPadding = PaddingValues(horizontal = 13.dp)) {
-                    Icon(Icons.Rounded.MyLocation, null, Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("立即定位")
+                Surface(
+                    onClick = onSampleNow,
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.MyLocation, null, Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(5.dp))
+                        Text("定位", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                    }
                 }
             } else TextButton(onClick = { changeDay(today) }) { Text("回到今天") }
         }
@@ -87,7 +95,7 @@ fun FootprintsScreen(
             item(key = "overview") {
                 if (hasHistory) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surface)) {
-                    if (hasMap) JourneyMap(data, mapIndex, Modifier.fillMaxWidth().height(184.dp))
+                    if (hasMap) JourneyMap(data, mapIndex, Modifier.fillMaxWidth().height(212.dp))
                     DayRibbon(data, now, cursor, selected, { cursor = it }) { selectedIndex ->
                         detail = Moment(data.points[selectedIndex].timestamp,
                             Leg(LegKind.POINT, selectedIndex, selectedIndex))

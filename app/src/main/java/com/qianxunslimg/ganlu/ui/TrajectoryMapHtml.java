@@ -24,16 +24,16 @@ public class TrajectoryMapHtml {
         }
         ptsJson.append("]");
 
-        String bg = darkTheme ? "#12161E" : "#EEF2F7";
+        String bg = darkTheme ? "#0D0E11" : "#EEF2F7";
         String tileFilter = darkTheme
-                ? "invert(92%) hue-rotate(180deg) brightness(86%) contrast(95%) saturate(70%)"
-                : "saturate(85%) contrast(98%)";
-        String btnBg = darkTheme ? "rgba(21,25,33,0.90)" : "rgba(255,255,255,0.92)";
-        String btnFg = darkTheme ? "#F3F4F6" : "#111827";
+                ? "grayscale(100%) invert(94%) brightness(82%) contrast(108%)"
+                : "saturate(72%) contrast(98%)";
+        String btnBg = darkTheme ? "rgba(17,18,21,0.88)" : "rgba(255,255,255,0.92)";
+        String btnFg = darkTheme ? "#F5F6F8" : "#0D0F12";
         String btnBorder = darkTheme ? "rgba(255,255,255,0.10)" : "rgba(17,24,39,0.08)";
-        String lineColor = darkTheme ? "#5B9BFF" : "#0F62FE";
-        String lineGlow = darkTheme ? "rgba(91,155,255,0.28)" : "rgba(15,98,254,0.22)";
-        String dotStroke = darkTheme ? "#151921" : "#FFFFFF";
+        String lineColor = darkTheme ? "#6EA8FF" : "#1A5CFF";
+        String lineGlow = darkTheme ? "rgba(110,168,255,0.32)" : "rgba(26,92,255,0.22)";
+        String dotStroke = darkTheme ? "#0D0E11" : "#FFFFFF";
 
         return "<!DOCTYPE html><html><head><meta charset='utf-8'>"
                 + "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
