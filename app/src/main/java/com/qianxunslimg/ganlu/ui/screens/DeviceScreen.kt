@@ -7,7 +7,9 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.BatteryManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qianxunslimg.ganlu.data.AppPowerTracker
 import com.qianxunslimg.ganlu.data.EventDbHelper
 import com.qianxunslimg.ganlu.data.EventRecord
 import com.qianxunslimg.ganlu.domain.Track
@@ -51,6 +54,7 @@ fun DeviceScreen(
     val irController = remember { IrController(context) }
 
     val battery = remember(refreshTick) { readBatterySnapshot(context) }
+    val appPower = remember(refreshTick, now) { AppPowerTracker.readToday(context) }
     val screenRecords = remember(refreshTick, today) { db.queryEventsForDay(0, EventRecord.CAT_SCREEN, 0) }
     val screenSummary = remember(screenRecords) { TimelineAggregator.summarizeScreen(screenRecords) }
     val timeline = rememberTimeline(today, now)
@@ -160,6 +164,22 @@ fun DeviceScreen(
             }
         }
 
+        // 1.5 Self Power Consumption Card
+        item {
+            AppPowerCard(
+                power = appPower,
+                onOpenSystemBattery = {
+                    try {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                        )
+                    } catch (_: Throwable) {
+                        Toast.makeText(context, "无法打开系统应用详情", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            )
+        }
+
         item {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)) {
                 Text("今日连接", style = MaterialTheme.typography.titleMedium,
@@ -239,6 +259,123 @@ fun DeviceScreen(
         ) {
             LiveSensorsSheetContent()
         }
+    }
+}
+
+@Composable
+private fun AppPowerCard(
+    power: AppPowerTracker.Snapshot,
+    onOpenSystemBattery: () -> Unit
+) {
+    val mahText = if (power.estimatedMah < 10.0) {
+        String.format(Locale.US, "%.2f mAh", power.estimatedMah)
+    } else {
+        String.format(Locale.US, "%.1f mAh", power.estimatedMah)
+    }
+    val pctText = if (power.percentOfBattery < 0.05) {
+        "< 0.1%"
+    } else {
+        String.format(Locale.US, "%.2f%%", power.percentOfBattery)
+    }
+    val bgLabel = formatShortDuration(power.bgMs)
+    val cpuLabel = String.format(Locale.US, "%.1fs", power.cpuMs / 1000.0)
+    val gnssLabel = if (power.gnssCount == 0) "0s"
+    else String.format(Locale.US, "%.1fs · %d次", power.gnssMs / 1000.0, power.gnssCount)
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "感录今日耗电（本机估算）",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = onOpenSystemBattery,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                ) {
+                    Text("系统详情", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.width(2.dp))
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = mahText,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.width(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                ) {
+                    Text(
+                        text = "约占整机 $pctText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                PowerMetricColumn("后台运行", bgLabel)
+                PowerMetricColumn("CPU 耗时", cpuLabel)
+                PowerMetricColumn("主动定位", gnssLabel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerMetricColumn(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+private fun formatShortDuration(ms: Long): String {
+    val totalMin = (ms / 60_000L).coerceAtLeast(0L)
+    val h = totalMin / 60L
+    val m = totalMin % 60L
+    return when {
+        h > 0L -> "${h}h ${m}m"
+        m > 0L -> "${m}m"
+        ms > 0L -> "${ms / 1000L}s"
+        else -> "0m"
     }
 }
 

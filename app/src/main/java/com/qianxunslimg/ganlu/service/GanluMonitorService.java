@@ -37,6 +37,7 @@ import android.os.IBinder;
 import android.os.Looper;
 
 import com.qianxunslimg.ganlu.MainActivity;
+import com.qianxunslimg.ganlu.data.AppPowerTracker;
 import com.qianxunslimg.ganlu.data.EventDbHelper;
 import com.qianxunslimg.ganlu.data.EventRecord;
 import com.qianxunslimg.ganlu.data.Prefs;
@@ -151,6 +152,7 @@ public class GanluMonitorService extends Service {
             // 前台服务只发布一次。定位、亮灭屏等高频事件仅触发应用内刷新。
             startForegroundSafe(buildNotification());
             isRunning = true;
+            AppPowerTracker.onMonitorStart(this);
             db.insertEvent(EventRecord.CAT_SYSTEM, "后台记录已启动",
                     "采样间隔 " + prefs.getLocationIntervalSec() + "s · 低功耗模式");
             startAllProbes();
@@ -163,6 +165,7 @@ public class GanluMonitorService extends Service {
     @Override
     public void onDestroy() {
         isRunning = false;
+        AppPowerTracker.onMonitorStop(this);
         stopAllProbes();
         notifyUiRefresh();
         super.onDestroy();
@@ -606,6 +609,7 @@ public class GanluMonitorService extends Service {
         } catch (SecurityException ignored) {}
 
         if (requested) {
+            AppPowerTracker.onGnssStart(this);
             lastLocationStrategyNote = "正在定位…";
             handler.postDelayed(activeFixTimeoutRunnable, ACTIVE_FIX_TIMEOUT_MS);
         } else {
@@ -616,6 +620,7 @@ public class GanluMonitorService extends Service {
     }
 
     private void cancelActiveFix() {
+        AppPowerTracker.onGnssEnd(this);
         handler.removeCallbacks(activeFixTimeoutRunnable);
         if (activeFixListener != null && locationManager != null) {
             try {
