@@ -39,7 +39,18 @@ public class GanluNotificationListener extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         isConnected = true;
+        syncActiveNotifications();
         broadcastUiRefresh();
+    }
+
+    private void syncActiveNotifications() {
+        try {
+            StatusBarNotification[] active = getActiveNotifications();
+            if (active == null) return;
+            for (StatusBarNotification sbn : active) {
+                if (sbn != null) onNotificationPosted(sbn);
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override

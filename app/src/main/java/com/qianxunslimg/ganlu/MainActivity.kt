@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.qianxunslimg.ganlu.data.AppPowerTracker
 import com.qianxunslimg.ganlu.data.Prefs
 import com.qianxunslimg.ganlu.service.GanluMonitorService
 import com.qianxunslimg.ganlu.service.GanluNotificationListener
@@ -111,6 +112,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        AppPowerTracker.checkpoint(this)
         unregisterUiReceiver()
     }
 
