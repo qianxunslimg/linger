@@ -108,21 +108,14 @@ fun SettingsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         Modifier.fillMaxWidth().clickable {
-                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                .putExtra(Settings.EXTRA_CHANNEL_ID, GanluMonitorService.CHANNEL_ID)
-                            try {
-                                context.startActivity(intent)
-                            } catch (_: Throwable) {
-                                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                            }
+                            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
                         }.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("隐藏后台常驻通知", style = MaterialTheme.typography.bodyMedium)
-                            Text("关闭「后台记录」通知渠道即可彻底消除通知栏卡片，不影响后台运行",
+                            Text("关闭感录自身通知（隐藏状态栏图标）", style = MaterialTheme.typography.bodyMedium)
+                            Text("在系统里关闭「允许通知」即可彻底隐藏顶部图标与常驻卡片，不会影响收录钉钉/微信等其他应用通知",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = "系统通知设置")

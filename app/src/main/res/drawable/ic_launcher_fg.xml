@@ -1,22 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M31.5,63 C27,44 49,36 71,30 Q80,27 77,36 L64,64 Q59,76 49,77 C41,78 33.5,73 31.5,63 Z">
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean centered minimalist dewdrop silhouette (Ganlu = 感录) -->
+    <path android:pathData="M54,25 C61.5,38 75,49.5 75,62.5 A21,21 0,1 1,33,62.5 C33,49.5 46.5,38 54,25 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="46" android:startY="32" android:endX="52" android:endY="69"
-                android:startColor="#FFFFFF" android:endColor="#C8EFFF" />
+            <gradient
+                android:startX="54"
+                android:startY="25"
+                android:endX="54"
+                android:endY="83.5"
+                android:startColor="#FFFFFF"
+                android:endColor="#D8ECFF" />
         </aapt:attr>
     </path>
-    <path android:pathData="M31.5,63 Q34,54 49,51 C59,49 72,46 77,36 L64,64 Q59,76 49,77 C41,78 33.5,73 31.5,63 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startX="43" android:startY="45" android:endX="60" android:endY="77"
-                android:startColor="#A2FFE7" android:endColor="#32DFC3" />
-        </aapt:attr>
-    </path>
-    <path android:pathData="M49,53.5 A7.7,7.7 0,1 1,49,68.9 A7.7,7.7 0,1 1,49,53.5 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startX="49" android:startY="53" android:endX="49" android:endY="69"
-                android:startColor="#123EBE" android:endColor="#1679F9" />
-        </aapt:attr>
-    </path>
+    <!-- Crisp inner core ring -->
+    <path
+        android:fillColor="#135BF0"
+        android:pathData="M54,53.5 A9,9 0,1 1,54,71.5 A9,9 0,1 1,54,53.5 Z" />
+    <!-- Subtle inner highlight dot -->
+    <path
+        android:fillColor="#7CE8FF"
+        android:pathData="M54,58.5 A4,4 0,1 1,54,66.5 A4,4 0,1 1,54,58.5 Z" />
 </vector>
