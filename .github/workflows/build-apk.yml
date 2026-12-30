@@ -1,4 +1,4 @@
-name: Build Ganlu APK
+name: Build Linger APK
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ganlu-apk
+          name: linger-apk
           path: dist/ganlu.apk
 
       - name: Publish latest APK to GitHub Releases
@@ -42,12 +42,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: "感录 Ganlu (Latest)"
+          name: "Linger (Latest)"
           body: |
-            免 Root Android 个人足迹、通知防漏收件箱与设备控制台（Kotlin + Jetpack Compose + Material 3）：
-            - 足迹：自动跟随系统深浅色的高德地图 + 停留/移动路段智能聚合
-            - 通知：带真实 App 图标的通知历史收件箱、一键复制验证码/全文、App 屏蔽名单
-            - 设备：24h 亮屏与电池可视化、蓝牙连接时长记录、红外遥控与实时传感器底部抽屉
+            Linger · 安静留在手机本地的足迹、蓝牙/Wi-Fi 连接与无痕通知收件箱（Kotlin + Jetpack Compose + Material 3）：
+            - 足迹：自适应深浅色高德轨迹地图（双指缩放）+ 24h 多轨道时间回看
+            - 通知：无痕对话气泡流（不触发已读/防撤回）、验证码一键复制、App 屏蔽名单
+            - 设备：本机自耗电估算、24h 亮屏分布、蓝牙/Wi-Fi 连接史、红外遥控与实时传感器
           files: |
             dist/ganlu.apk
           make_latest: true

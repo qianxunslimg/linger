@@ -295,13 +295,13 @@ private fun openInAmap(context: Context, lat: Double, lon: Double) {
     try {
         val uri = String.format(
             Locale.US,
-            "androidamap://viewMap?sourceApplication=ganlu&poiname=感录坐标&lat=%.6f&lon=%.6f&dev=1",
+            "androidamap://viewMap?sourceApplication=linger&poiname=Linger坐标&lat=%.6f&lon=%.6f&dev=1",
             lat, lon
         )
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
     } catch (_: Throwable) {
         try {
-            val geo = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(感录坐标)", lat, lon, lat, lon)
+            val geo = String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(Linger坐标)", lat, lon, lat, lon)
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geo)))
         } catch (_: Throwable) {
             Toast.makeText(context, "未安装高德或其他地图 App", Toast.LENGTH_SHORT).show()

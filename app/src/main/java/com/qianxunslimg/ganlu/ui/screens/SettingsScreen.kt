@@ -114,14 +114,14 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("关闭感录自身通知（隐藏状态栏图标）", style = MaterialTheme.typography.bodyMedium)
+                            Text("关闭 Linger 自身通知（隐藏状态栏图标）", style = MaterialTheme.typography.bodyMedium)
                             Text("在系统里关闭「允许通知」即可彻底隐藏顶部图标与常驻卡片，不会影响收录钉钉/微信等其他应用通知",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Icon(Icons.Rounded.ChevronRight, contentDescription = "系统通知设置")
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SwitchSettingItem("从最近任务隐藏", "上滑多任务卡片时不显示感录，防止误划清理", excludeFromRecents) {
+                    SwitchSettingItem("从最近任务隐藏", "上滑多任务卡片时不显示 Linger，防止误划清理", excludeFromRecents) {
                         excludeFromRecents = it
                         prefs.isExcludeFromRecents = it
                         onExcludeFromRecentsChanged(it)

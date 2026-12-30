@@ -294,7 +294,7 @@ private fun AppPowerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "感录今日耗电（本机估算）",
+                    text = "Linger 今日耗电（本机估算）",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
